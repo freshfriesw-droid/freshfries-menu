@@ -62,6 +62,7 @@
     if (confirmationSignature !== signature() || (sent && (!pending || pending.signature !== signature()))) {
       hidePrompt(); forgetPending(); sync(); showToast('تغيرت السلة؛ راجع طلبك قبل الإفراغ'); return;
     }
+    if (sent && pending?.metricId) window.FFMenuMetrics?.confirmOrder(pending.metricId);
     hidePrompt(); forgetPending();
     window.FFOfferLifecycle?.clearPending();
     Object.keys(state.cart).forEach(removeLine);
@@ -78,7 +79,9 @@
   }
   function beforeWhatsApp() {
     if (!getCartStats().count) return;
-    pending = {signature: signature(), created: Date.now()};
+    const sig = signature();
+    const metricId = pending?.signature === sig && pending.metricId ? pending.metricId : window.FFMenuMetrics?.newOrderId();
+    pending = {signature: sig, created: Date.now(), metricId};
     try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (_) {}
     sync();
   }
