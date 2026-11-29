@@ -4,10 +4,13 @@
   const footer=document.querySelector('footer');
   if(!footer||document.getElementById('ffMenuCounters'))return;
   footer.insertAdjacentHTML('beforeend',`<section id="ffMenuCounters" aria-label="إحصائيات المنيو" class="mt-4 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-sm text-stone-900">
+    <button id="ffCounterToggle" type="button" aria-expanded="false" aria-controls="ffCounterPanel" class="mx-auto inline-flex items-center justify-center gap-2 rounded-xl bg-brand-charcoal px-6 py-2.5 text-sm font-extrabold text-white"><i data-lucide="chart-no-axes-combined" class="w-4 h-4"></i>العداد</button>
+    <div id="ffCounterPanel" class="hidden mt-4 pt-3 border-t border-stone-200">
     <div class="grid grid-cols-2 gap-3 divide-x divide-x-reverse divide-stone-200">
       <div><div class="text-xs font-bold text-stone-500">مرات فتح المنيو</div><div id="ffVisitCount" class="text-2xl font-extrabold text-brand-red tabular-nums">—</div></div>
       <div><div class="text-xs font-bold text-stone-500">طلبات مؤكدة الإرسال</div><div id="ffConfirmedCount" class="text-2xl font-extrabold text-brand-red tabular-nums">—</div></div>
     </div><p class="mt-2 text-[10px] text-stone-500">إحصائيات تراكمية منذ تفعيل العداد · الطلبات بحسب تأكيد العميل للإرسال</p>
+    </div>
   </section>`);
   const queueKey='ff_menu_metrics_pending_v1', sessionKey='ff_menu_visit_id_v1';
   const validId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -27,6 +30,9 @@
       for(const [key,element] of [['visit','ffVisitCount'],['confirmed_order','ffConfirmedCount']]){const n=data?.[key];if(Number.isSafeInteger(n)&&n>=0)document.getElementById(element).textContent=fmt.format(n);}
     }catch{}finally{busy=false;}
   }
+  const toggle=document.getElementById('ffCounterToggle'),panel=document.getElementById('ffCounterPanel');
+  toggle.addEventListener('click',()=>{const open=toggle.getAttribute('aria-expanded')!=='true';toggle.setAttribute('aria-expanded',String(open));panel.classList.toggle('hidden',!open);if(open)flush();});
+  if(window.lucide)window.lucide.createIcons();
   window.FFMenuMetrics={newOrderId:id,confirmOrder:eventId=>enqueue('confirmed_order',eventId)};
   let visitId=null;try{visitId=sessionStorage.getItem(sessionKey);}catch{}
   if(!validId(visitId)){visitId=id();if(visitId)try{sessionStorage.setItem(sessionKey,visitId);}catch{}}
