@@ -995,17 +995,20 @@
     function cleanAddons(id, selected) {
       const out={}; for(const rule of MEAL_ADDON_RULES[id]||[]){const n=Math.min(rule.maxPerUnit*(state.cart[id]||0),Math.max(0,Math.floor(Number(selected?.[rule.addonId])||0)));if(n)out[rule.addonId]=n;} return out;
     }
+    const ffIsOffer = id => typeof id==='string' && /^ofr_FF-OFR-[0-9]{3,}$/.test(id);
+    const ffPendingOfferQty = {};
     try {
       const parsed=JSON.parse(localStorage.getItem('fresh_fries_state_v4')||'null');
       if(parsed && parsed.cart && typeof parsed.cart==='object') for(const [k,v] of Object.entries(parsed.cart)){
         const n=Math.min(999,Math.floor(Number(v)||0));if(n<=0)continue;
+        if(ffIsOffer(k)){ffPendingOfferQty[k]=n;continue;}
         if(k.includes('~')){if(!registerLine(k))continue;state.cart[k]=1;}
         else {if(!ITEM_MAP[k] || ITEM_MAP[k].requiresMeal || isMeal(k))continue;state.cart[k]=n;}
         const addons=cleanAddons(k,parsed.itemAddons?.[k]);if(Object.keys(addons).length)state.itemAddons[k]=addons;
         if(BURGER_IDS.has(k))state.itemOnion[k]=ONION_OPTIONS.includes(parsed.itemOnion?.[k])?parsed.itemOnion[k]:ONION_OPTIONS[0];
       }
     } catch(e){}
-    function saveState(){try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:state.cart,itemAddons:state.itemAddons,itemOnion:state.itemOnion}));}catch(e){}}
+    function saveState(){try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:{...ffPendingOfferQty,...state.cart},itemAddons:state.itemAddons,itemOnion:state.itemOnion}));}catch(e){}}
 
     function getBurgerOnion(itemId) {
       if (!BURGER_IDS.has(itemId)) return '';
@@ -1667,6 +1670,7 @@
         const item = ITEM_MAP[id];
         const lineTotal = (item.price * qty) + getTotalAddonsCost(id);
         lines.push(`${qty} ${item.fullTitle}${lineLabel(id)}`);
+        if(item.offer){lines.push('   ↳ محتويات العرض (لكل باقة):');item.items.forEach(o=>lines.push(`     ${o.qty} ${o.name}`));}
         if (BURGER_IDS.has(id)) {
           lines.push(`   ↳ نوع البصل: ${getBurgerOnion(id)}`);
         }
@@ -1739,6 +1743,7 @@
 
     function updateQty(id, delta, promptAddonsOnFirst = false) {
       const b=baseId(id); if(!ITEM_MAP[b] || ITEM_MAP[b].requiresMeal)return;
+      if(delta>0 && ffIsOffer(b) && !ffOfferAllowed(b)){ffExpireOffers();showToast('العرض غير متاح حالياً لهذا الفرع');return;}
       if(delta>0 && ITEM_MAP[b].available===false){showToast("الصنف غير متاح حالياً");return;}
       let added=null;
       if(isMeal(b)) {
@@ -2089,8 +2094,10 @@
     document.getElementById('branchSelector').addEventListener('click', e => {
       const btn = e.target.closest('.branch-opt');
       if (!btn) return;
+      ffExpireOffers();
+      if(!ffOfferBranchChange(btn.dataset.branch))return;
       state.branch = btn.dataset.branch;
-      renderOrderSummaryAndBar();
+      ffRenderOfferList();renderMenu();renderOrderSummaryAndBar();
     });
 
     document.getElementById('orderTypeSelector').addEventListener('click', e => {
@@ -2163,7 +2170,7 @@
     }
 
     // V14 connected: public read-only contract. No private table access or administrative key.
-    const FF_API = 'https://bnlwciukxfpsmdbjhclr.supabase.co/rest/v1/rpc/ff_public_menu_v14';
+    const FF_API = 'https://bnlwciukxfpsmdbjhclr.supabase.co/rest/v1/rpc/ff_public_menu_live';
     const FF_PUBLIC_KEY = 'sb_publishable_g7KPUEZVmCw9zwoG2YQp0w_bfcErTgm';
     let ffSyncedAt = 0, ffSyncPending = false;
     const ffBaseIds = Object.keys(KNOWLEDGE_CATALOG);
@@ -2171,8 +2178,86 @@
     const ffSafeText = v => v == null || (typeof v==='string' && v.length<=2000 && !/[<>&"']/.test(v));
     function ffSetStatus(text){ document.getElementById('catalogSyncText').textContent=text; }
     function ffDialogOpen(){return [...document.querySelectorAll('[aria-modal="true"]')].some(e=>!e.classList.contains('hidden')) || document.body.classList.contains('photo-zoom-active');}
+
+    // Approved timed offers: no local clock or cached offer price is trusted.
+    const ffOffers = new Map();
+    let ffOfferServerTime = NaN, ffOfferRequestStart = 0, ffOfferReviewRequired = false;
+    const ffOfferTime = () => ffOfferServerTime + Math.max(0,performance.now()-ffOfferRequestStart);
+    const ffOfferActive = (o,now=ffOfferTime()) => Number.isFinite(now) && Date.parse(o.startsAt)<=now && now<Date.parse(o.endsAt);
+    const ffOfferAllowed = id => {const o=ffOffers.get(id);return Boolean(o && ffOfferActive(o) && o.branches.includes(state.branch));};
+    function ffValidateOffers(data) {
+      if(!Number.isFinite(Date.parse(data.serverNow)) || !Array.isArray(data.offers) || data.offers.length>100)throw Error('offer clock');
+      const seen = new Set();
+      for(const o of data.offers){
+        if(!o || !ffIsOffer(o.id) || o.id!=='ofr_'+o.sku || seen.has(o.id) ||
+           !ffSafeText(o.name)||!o.name||!ffSafeText(o.desc)||!Number.isSafeInteger(o.price)||o.price<1||
+           !Number.isFinite(Date.parse(o.startsAt))||!Number.isFinite(Date.parse(o.endsAt))||Date.parse(o.startsAt)>=Date.parse(o.endsAt)||
+           !Array.isArray(o.branches)||!o.branches.length||!o.branches.every(b=>['شارع القاهرة','سام مول','شارع الخمسين'].includes(b))||
+           !Array.isArray(o.items)||!o.items.length||o.items.length>50||!o.items.every(i=>i&&ffSafeText(i.name)&&i.name&&Number.isSafeInteger(i.qty)&&i.qty>0&&i.qty<=999)||
+           (o.imagePath!=null&&!/^offers\/[a-z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(o.imagePath))||
+           (o.photoFallback!=null&&!ffBaseIds.includes(o.photoFallback)))throw Error('invalid offer');
+        seen.add(o.id);
+      }
+    }
+    function ffOfferCard(o) {
+      const ending = new Intl.DateTimeFormat('ar-YE',{timeZone:'Asia/Aden',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}).format(new Date(o.endsAt));
+      const branchLabel = o.branches.length===1 ? 'حصري • فرع '+o.branches[0] : 'عرض مؤقت';
+      return {...o,desc:(o.desc||'')+' • حتى '+ending,fullTitle:o.name+' (عرض)',badge:branchLabel,
+        img:o.imagePath?'./'+o.imagePath:(ITEM_MAP[o.photoFallback]?.img||''),contain:Boolean(o.imagePath),
+        requiresMeal:false,available:true,offer:true};
+    }
+    function ffRenderOfferList(){
+      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o)&&o.branches.includes(state.branch)).map(o=>ITEM_MAP[o.id]);
+    }
+    function ffOfferRemove(id) {
+      if(state.cart[id]){removeLine(id);ffOfferReviewRequired=true;}
+      delete ITEM_MAP[id];
+      ffOffers.delete(id);
+    }
+    function ffExpireOffers() {
+      let changed=false,removed=false;
+      for(const [id,o] of [...ffOffers])if(!ffOfferActive(o)){
+        removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);changed=true;
+      }
+      if(changed){
+        ffRenderOfferList();saveState();renderMenu();renderOrderSummaryAndBar();
+        if(removed)showToast('انتهى العرض وأزيل من السلة؛ راجع طلبك قبل الإرسال');
+      }
+      return changed;
+    }
+    function ffApplyOffers(data,requestStart){
+      const oldPrices = Object.fromEntries([...ffOffers].map(([id,o])=>[id,o.price]));
+      ffOfferServerTime=Date.parse(data.serverNow);ffOfferRequestStart=requestStart;
+      const incoming = new Map(data.offers.filter(o=>ffOfferActive(o)).map(o=>[o.id,o]));
+      let removed=false,priceChanged=false;
+      for(const [id,o] of [...ffOffers]){
+        if(!incoming.has(id)){removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);}
+      }
+      for(const [id,o] of incoming){
+        ffOffers.set(id,o);ITEM_MAP[id]=ffOfferCard(o);
+        if(state.cart[id]&&!o.branches.includes(state.branch)){removeLine(id);removed=true;ffOfferReviewRequired=true;}
+        if(state.cart[id]&&oldPrices[id]!==undefined&&oldPrices[id]!==o.price){priceChanged=true;ffOfferReviewRequired=true;}
+      }
+      for(const [id,qty] of Object.entries(ffPendingOfferQty)){
+        if(ffOfferAllowed(id))state.cart[id]=Math.min(999,qty);
+        else {removed=true;ffOfferReviewRequired=true;}
+        delete ffPendingOfferQty[id];
+      }
+      ffRenderOfferList();
+      if(removed)showToast('عرض سابق لم يعد متاحاً لهذا الفرع أو انتهى؛ راجع طلبك');
+      else if(priceChanged)showToast('تغير سعر العرض؛ راجع طلبك');
+    }
+    function ffOfferBranchChange(next) {
+      if(Object.keys(ffPendingOfferQty).length){showToast('انتظر التحقق من العرض المحفوظ أولاً');return false;}
+      const blocked=Object.keys(state.cart).find(id=>ffIsOffer(id)&&(!ffOffers.get(id)||!ffOffers.get(id).branches.includes(next)));
+      if(blocked){showToast('العرض حصري للفرع المحدد؛ احذفه من السلة أولاً لتغيير الفرع');return false;}
+      return true;
+    }
+    window.FFOfferLifecycle={clearPending:()=>{for(const id of Object.keys(ffPendingOfferQty))delete ffPendingOfferQty[id];}};
+
     function ffValidate(data){
-      if(!data || data.version!=='V14' || !data.options || !data.rules || !data.addonSkus || Object.keys(data.options).length!==ffBaseIds.length || !Array.isArray(data.offers) || data.offers.length!==0) throw Error('catalog version');
+      if(!data || data.version!=='V14' || !data.options || !data.rules || !data.addonSkus || Object.keys(data.options).length!==ffBaseIds.length || !Array.isArray(data.offers)) throw Error('catalog version');
+      ffValidateOffers(data);
       for(const id of ffBaseIds){
         const v=data.options[id];
         if(!v || v.sku!==KNOWLEDGE_CATALOG[id].sku || !Number.isSafeInteger(v.price) || v.price<0 || typeof v.available!=='boolean' || typeof v.requiresMeal!=='boolean' || Boolean(ITEM_MAP[id].requiresMeal)!==v.requiresMeal || !['name','desc','badge','components','allergy','unit'].every(k=>ffSafeText(v[k])))throw Error('option '+id);
@@ -2185,9 +2270,10 @@
       const prices={}; for(const v of Object.values(data.options)){if(Object.hasOwn(prices,v.sku)&&prices[v.sku]!==v.price)throw Error('price conflict');prices[v.sku]=v.price;}
       return prices;
     }
-    function ffApply(data){
+    function ffApply(data,requestStart){
       const prices=ffValidate(data);
       const before=JSON.stringify([getCartStats().total,state.itemAddons]);
+      ffApplyOffers(data,requestStart);
       for(const cat of MENU_CATEGORIES)for(const group of cat.groups)for(const item of group.items){
         const v=data.options[item.id]; if(!v)continue;
         for(const k of ['name','desc','price','unit','available'])item[k]=v[k];
@@ -2209,20 +2295,26 @@
       if(ffSyncPending)return false;
       if(ffDialogOpen())return false;
       ffSyncPending=true;
+      const requestStart=performance.now();
       ffSetStatus('جارٍ التحقق من المنيو المعتمد…');
       try{
         const resp=await fetch(FF_API,{method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:'{}',cache:'no-store',signal:AbortSignal.timeout(9000)});
         if(!resp.ok)throw Error('HTTP '+resp.status);
         const data=await resp.json();
         if(ffDialogOpen()){ffSetStatus('سيتم التحديث بعد إغلاق نافذة التخصيص');return false;}
-        ffApply(data);ffSyncedAt=Date.now();
+        ffApply(data,requestStart);ffSyncedAt=Date.now();
         ffSetStatus('المنيو متصل • آخر تحقق '+new Date(ffSyncedAt).toLocaleTimeString('ar-YE',{hour:'2-digit',minute:'2-digit'}));
         return true;
       }catch(e){ffSyncedAt=0;ffSetStatus('تعذر تحديث البيانات • نسخة للعرض فقط، أعد المحاولة قبل إرسال الطلب');return false;}
       finally{ffSyncPending=false;}
     }
     function ffOrderReady(){
-      if(!ffSyncedAt||Date.now()-ffSyncedAt>60000||ffSyncPending){showToast('تحقق من تحديث المنيو أولاً ثم راجع الطلب وأعد الإرسال');if(!ffSyncPending)ffRefresh();return false;}
+      ffExpireOffers();
+      if(ffOfferReviewRequired){ffOfferReviewRequired=false;showToast('تغير العرض؛ راجع السلة وأعد الإرسال');return false;}
+      if(Object.keys(ffPendingOfferQty).length){showToast('انتظر التحقق من العرض المحفوظ أولاً');if(!ffSyncPending)ffRefresh();return false;}
+      const offerNeedsFresh=Object.keys(state.cart).some(ffIsOffer)&&performance.now()-ffOfferRequestStart>60000;
+      if(!ffSyncedAt||Date.now()-ffSyncedAt>60000||ffSyncPending||offerNeedsFresh){showToast('تحقق من تحديث المنيو أولاً ثم راجع الطلب وأعد الإرسال');if(!ffSyncPending)ffRefresh();return false;}
+      for(const id of Object.keys(state.cart))if(ffIsOffer(id)&&!ffOfferAllowed(id)){showToast('العرض غير متاح لهذا الفرع أو انتهى؛ راجع السلة');return false;}
       for(const id of Object.keys(state.cart))if(ITEM_MAP[id]?.available!==true){showToast('يوجد صنف غير متاح؛ احذفه من الطلب أولاً');return false;}
       return true;
     }
@@ -2230,9 +2322,12 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden && Date.now()-ffSyncedAt>60000)ffRefresh();});
     setInterval(()=>{if(!document.hidden&&!ffDialogOpen()&&Date.now()-ffSyncedAt>60000)ffRefresh();},15000);
     window.addEventListener('online',()=>ffRefresh());
+    setInterval(()=>ffExpireOffers(),1000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){ffExpireOffers();if(ffOffers.size||Object.keys(ffPendingOfferQty).length)ffRefresh();}});
+    window.addEventListener('pageshow',e=>{if(e.persisted){ffExpireOffers();ffRefresh();}});
     ffRefresh();
 
   </script>
-  <script src="./cart-lifecycle.js?v=1"></script>
+  <script src="./cart-lifecycle.js?v=2"></script>
 </body>
 </html>
