@@ -1359,6 +1359,7 @@
       document.getElementById('cartTotalText').textContent = formatPrice(total);
       document.getElementById('summaryTotalText').textContent = formatPrice(total);
       countPill.textContent = count === 0 ? 'لم يتم اختيار أصناف' : `${count} قطعة`;
+      window.FFCartLifecycle?.sync();
 
       if (count > 0) {
         bar.classList.remove('hidden');
@@ -2087,14 +2088,8 @@
     });
 
     document.getElementById('clearCartBtn').addEventListener('click', () => {
-      Object.keys(state.cart).forEach(removeLine);
-      state.cart = {};
-      state.itemAddons = {};
-      state.itemOnion = {};
-      saveState();
-      renderMenu();
-      renderOrderSummaryAndBar();
-      showToast('تم إفراغ السلة');
+      if (!window.FFCartLifecycle) { showToast('جارٍ تحميل أدوات السلة؛ أعد المحاولة'); return; }
+      window.FFCartLifecycle.requestClear();
     });
 
     document.getElementById('branchSelector').addEventListener('click', e => {
@@ -2115,6 +2110,8 @@
       if (!validateBeforeAction()) return;
       const msg = buildFormattedOrderMessage();
       const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
+      if (!window.FFCartLifecycle) { showToast('جارٍ تحميل أدوات السلة؛ أعد المحاولة'); return; }
+      window.FFCartLifecycle.beforeWhatsApp();
       window.open(url, '_blank', 'noopener,noreferrer');
     });
 
@@ -2242,5 +2239,6 @@
     ffRefresh();
 
   </script>
+  <script src="./cart-lifecycle.js?v=1"></script>
 </body>
 </html>
