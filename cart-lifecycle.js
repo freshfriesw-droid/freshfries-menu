@@ -63,6 +63,7 @@
       hidePrompt(); forgetPending(); sync(); showToast('تغيرت السلة؛ راجع طلبك قبل الإفراغ'); return;
     }
     hidePrompt(); forgetPending();
+    window.FFOfferLifecycle?.clearPending();
     Object.keys(state.cart).forEach(removeLine);
     state.cart = {}; state.itemAddons = {}; state.itemOnion = {};
     state.editingAddonItemId = null; state.draftAddons = {}; state.draftOnion = 'بصل عادي';
