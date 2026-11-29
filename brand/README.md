@@ -1,7 +1,5 @@
-# Fresh Fries brand motion
+# Fresh Fries animated logo
 
-Upload the approved optimized MP4 assets here, preserving filenames:
-- logo-loop.mp4 — landscape, muted loop.
-- logo-intro.mp4 — portrait, muted one-time session intro.
+- `logo-loop.mp4` — landscape, muted loop, 16:9 frame.
 
-The menu keeps the existing static logo and remains usable if assets cannot load.
+The menu opens directly. The static logo remains the fallback if the video cannot play.
