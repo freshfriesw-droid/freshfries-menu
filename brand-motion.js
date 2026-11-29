@@ -9,12 +9,14 @@
   const style=document.createElement('style');
   style.id='ffBrandMotion';
   style.textContent=`
-    .ff-motion-logo{position:relative;display:flex;align-items:center;justify-content:center;width:112px;height:80px;overflow:hidden;border-radius:12px;background:#000}
+    .ff-motion-logo{position:relative;display:flex;align-items:center;justify-content:center;width:128px;aspect-ratio:16/9;overflow:hidden;border-radius:12px;background:#000}
     .ff-motion-logo>img{max-width:100%;max-height:100%;object-fit:contain}
     .ff-motion-logo>video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;visibility:hidden}
     .ff-motion-logo.ff-playing>video{visibility:visible}
     .ff-motion-logo.ff-playing>img{visibility:hidden}
-    @media(min-width:640px){.ff-motion-logo{width:160px;height:96px}}
+    @media(min-width:640px){.ff-motion-logo{width:160px}}
+    .ff-motion-logo>img{height:100%;width:100%;padding:3px}
+    .ff-brand-intro button.ff-intro-sound{inset-inline-end:auto;inset-inline-start:16px}
     .ff-brand-intro{position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;background:#000;color:#fff;overflow:hidden;z-index:2147483000}
     .ff-brand-intro::backdrop{background:#000}
     .ff-brand-intro video{width:100%;height:100%;object-fit:contain;display:block}
@@ -24,6 +26,7 @@
   document.head.append(style);
   const wrap=document.createElement('div'); wrap.className='ff-motion-logo';
   still.before(wrap); wrap.append(still);
+  wrap.parentElement.style.padding='0';wrap.parentElement.style.background='#000';
   const makeVideo=(src,loop)=>{
     const v=document.createElement('video');
     v.muted=true;v.defaultMuted=true;v.playsInline=true;v.loop=loop;v.preload='none';
@@ -49,9 +52,13 @@
     if(attempted||reduce.matches||document.hidden||typeof HTMLDialogElement==='undefined'){finish();return;}
     try{sessionStorage.setItem('ff-intro-v1','1');}catch{}
     intro=document.createElement('dialog');intro.className='ff-brand-intro';intro.setAttribute('aria-label','افتتاحية فريش فرايز');
-    introVideo=makeVideo('./brand/logo-intro.mp4',false);
+    introVideo=makeVideo('./brand/logo-intro.mp4?v=2',false);
+    introVideo.muted=false;introVideo.defaultMuted=false;introVideo.removeAttribute('muted');
     const skip=document.createElement('button');skip.type='button';skip.textContent='تخطي';skip.addEventListener('click',finish);
-    intro.append(introVideo,skip);document.body.append(intro);
+    const sound=document.createElement('button');sound.type='button';sound.className='ff-intro-sound';
+    const soundLabel=()=>{sound.textContent=introVideo.muted?'تشغيل الصوت':'كتم الصوت';sound.setAttribute('aria-pressed',String(!introVideo.muted));};
+    soundLabel();sound.addEventListener('click',()=>{introVideo.muted=!introVideo.muted;soundLabel();if(!introVideo.muted)introVideo.play().catch(()=>{introVideo.muted=true;soundLabel();});});
+    intro.append(introVideo,skip,sound);document.body.append(intro);
     // Never cover the menu until the video is actually playing.
     introTimer=setTimeout(finish,1600);
     introVideo.addEventListener('playing',()=>{
@@ -61,7 +68,7 @@
     ['ended','error'].forEach(e=>introVideo.addEventListener(e,finish));
     introVideo.addEventListener('waiting',()=>{if(intro.open){clearTimeout(stallTimer);stallTimer=setTimeout(finish,1000);}});
     intro.addEventListener('cancel',e=>{e.preventDefault();finish();});
-    introVideo.play().catch(finish);
+    introVideo.play().catch(()=>{if(finished)return;introVideo.muted=true;soundLabel();introVideo.play().catch(finish);});
   };
   document.addEventListener('visibilitychange',()=>{if(document.hidden){logo.pause();if(!finished)finish();}else if(finished)playLogo();});
   reduce.addEventListener?.('change',()=>{if(reduce.matches){logo.pause();fallback();finish();}else if(finished)playLogo();});
