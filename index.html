@@ -314,8 +314,8 @@
             <label class="block text-xs sm:text-sm font-extrabold text-stone-700 mb-2">نوع الطلب</label>
             <div id="orderTypeSelector" class="grid grid-cols-3 gap-2">
               <button type="button" data-type="توصيل" class="type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">توصيل</button>
-              <button type="button" data-type="استلام من الفرع" class="type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">استلام من الفرع</button>
-              <button type="button" data-type="محلي داخل المطعم" class="type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">داخل المطعم</button>
+              <button type="button" data-type="حجز" class="type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">حجز</button>
+              <button type="button" data-type="محلي" class="type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">محلي</button>
             </div>
           </div>
 
@@ -964,8 +964,8 @@
       cart: {},         // { itemId: qty }
       itemAddons: {},   // { itemId: { addonId: count } }
       itemOnion: {},    // { burgerItemId: 'بصل عادي' | 'بصل مكرمل' }
-      branch: 'شارع القاهرة',
-      orderType: 'توصيل',
+      branch: '',
+      orderType: '',
       editingAddonItemId: null,
       draftAddons: {},
       draftOnion: 'بصل عادي'
@@ -1345,8 +1345,11 @@
       return { count, total };
     }
 
+    let ffPreviousCartCount=0;
     function renderOrderSummaryAndBar() {
       const { count, total } = getCartStats();
+      if(ffPreviousCartCount>0 && count===0 && !Object.keys(ffPendingOfferQty).length){state.branch='';state.orderType='';ffRenderOfferList();renderMenu();}
+      ffPreviousCartCount=count;
       const bar = document.getElementById('cartBar');
       const clearBtn = document.getElementById('clearCartBtn');
       const list = document.getElementById('cartItemsList');
@@ -1422,6 +1425,7 @@
 
       document.querySelectorAll('.branch-opt').forEach(btn => {
         const active = btn.dataset.branch === state.branch;
+        btn.setAttribute('aria-pressed',String(active));
         btn.className = `branch-opt px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition ${
           active
             ? 'bg-brand-red text-white border-brand-red shadow-xs'
@@ -1431,6 +1435,7 @@
 
       document.querySelectorAll('.type-opt').forEach(btn => {
         const active = btn.dataset.type === state.orderType;
+        btn.setAttribute('aria-pressed',String(active));
         btn.className = `type-opt px-2.5 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition ${
           active
             ? 'bg-brand-charcoal text-white border-brand-charcoal shadow-xs'
@@ -1449,7 +1454,7 @@
         recipientWrap.classList.add('hidden');
         addressWrap.classList.remove('hidden');
         addressReq.classList.remove('hidden');
-      } else if (state.orderType === 'استلام من الفرع') {
+      } else if (state.orderType === 'حجز') {
         phoneReq.classList.remove('hidden');
         recipientWrap.classList.remove('hidden');
         addressWrap.classList.add('hidden');
@@ -1688,7 +1693,7 @@
       lines.push(`💰 الإجمالي: ${formatPrice(total)}`);
       lines.push(`🏪 الفرع: ${state.branch}`);
       lines.push(`🛍️ نوع الطلب: ${state.orderType}`);
-      if (recipient && state.orderType === 'استلام من الفرع') lines.push(`👤 اسم المستلم: ${recipient}`);
+      if (recipient && state.orderType === 'حجز') lines.push(`👤 اسم المستلم: ${recipient}`);
       if (phone) lines.push(`📞 رقم التواصل: ${phone}`);
       if (address && state.orderType === 'توصيل') lines.push(`📍 العنوان: ${address}`);
       if (notes) lines.push(`📝 ملاحظات: ${notes}`);
@@ -1711,10 +1716,11 @@
         showToast('الرجاء اختيار صنف واحد على الأقل من المنيو');
         return false;
       }
-      if (!state.branch) {
+      if (!['شارع القاهرة','سام مول','شارع الخمسين'].includes(state.branch)) {
         showToast('الرجاء تحديد الفرع');
         return false;
       }
+      if (!['توصيل','حجز','محلي'].includes(state.orderType)) {showToast('الرجاء تحديد نوع الخدمة');return false;}
       const phoneEl = document.getElementById('customerPhone');
       const recipientEl = document.getElementById('recipientName');
       const addressEl = document.getElementById('customerAddress');
@@ -1728,7 +1734,7 @@
           flashInvalidField(addressEl, 'يرجى إدخال العنوان لإتمام طلب التوصيل');
           return false;
         }
-      } else if (state.orderType === 'استلام من الفرع') {
+      } else if (state.orderType === 'حجز') {
         if (!phoneEl.value.trim()) {
           flashInvalidField(phoneEl, 'يرجى إدخال رقم التواصل لإتمام طلب الاستلام');
           return false;
@@ -2108,6 +2114,7 @@
     });
 
     document.getElementById('sendWhatsAppBtn').addEventListener('click', () => {
+      if (getCartStats().count && window.FFOrderDetails?.openIfMissing()) return;
       if (!validateBeforeAction()) return;
       const msg = buildFormattedOrderMessage();
       const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
@@ -2177,14 +2184,14 @@
     const ffRuleIds = Object.keys(MEAL_ADDON_RULES).filter(k=>!k.includes('~'));
     const ffSafeText = v => v == null || (typeof v==='string' && v.length<=2000 && !/[<>&"']/.test(v));
     function ffSetStatus(text){ document.getElementById('catalogSyncText').textContent=text; }
-    function ffDialogOpen(){return [...document.querySelectorAll('[aria-modal="true"]')].some(e=>!e.classList.contains('hidden')) || document.body.classList.contains('photo-zoom-active');}
+    function ffDialogOpen(ignoreMissing=false){return [...document.querySelectorAll('[aria-modal="true"]')].some(e=>!e.classList.contains('hidden')&&(!ignoreMissing||e.id!=='ffMissingOrderModal')) || document.body.classList.contains('photo-zoom-active');}
 
     // Approved timed offers: no local clock or cached offer price is trusted.
     const ffOffers = new Map();
     let ffOfferServerTime = NaN, ffOfferRequestStart = 0, ffOfferReviewRequired = false;
     const ffOfferTime = () => ffOfferServerTime + Math.max(0,performance.now()-ffOfferRequestStart);
     const ffOfferActive = (o,now=ffOfferTime()) => Number.isFinite(now) && Date.parse(o.startsAt)<=now && now<Date.parse(o.endsAt);
-    const ffOfferAllowed = id => {const o=ffOffers.get(id);return Boolean(o && ffOfferActive(o) && o.branches.includes(state.branch));};
+    const ffOfferAllowed = id => {const o=ffOffers.get(id);return Boolean(o && ffOfferActive(o) && (state.branch ? o.branches.includes(state.branch) : o.branches.some(b=>Object.keys(state.cart).every(k=>!ffIsOffer(k)||ffOffers.get(k)?.branches.includes(b)))));};
     function ffValidateOffers(data) {
       if(!Number.isFinite(Date.parse(data.serverNow)) || !Array.isArray(data.offers) || data.offers.length>100)throw Error('offer clock');
       const seen = new Set();
@@ -2207,7 +2214,7 @@
         requiresMeal:false,available:true,offer:true};
     }
     function ffRenderOfferList(){
-      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o)&&o.branches.includes(state.branch)).map(o=>ITEM_MAP[o.id]);
+      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o)&&(!state.branch||o.branches.includes(state.branch))).map(o=>ITEM_MAP[o.id]);
     }
     function ffOfferRemove(id) {
       if(state.cart[id]){removeLine(id);ffOfferReviewRequired=true;}
@@ -2235,7 +2242,7 @@
       }
       for(const [id,o] of incoming){
         ffOffers.set(id,o);ITEM_MAP[id]=ffOfferCard(o);
-        if(state.cart[id]&&!o.branches.includes(state.branch)){removeLine(id);removed=true;ffOfferReviewRequired=true;}
+        if(state.cart[id]&&state.branch&&!o.branches.includes(state.branch)){removeLine(id);removed=true;ffOfferReviewRequired=true;}
         if(state.cart[id]&&oldPrices[id]!==undefined&&oldPrices[id]!==o.price){priceChanged=true;ffOfferReviewRequired=true;}
       }
       for(const [id,qty] of Object.entries(ffPendingOfferQty)){
@@ -2293,7 +2300,7 @@
     }
     async function ffRefresh(){
       if(ffSyncPending)return false;
-      if(ffDialogOpen())return false;
+      if(ffDialogOpen(true))return false;
       ffSyncPending=true;
       const requestStart=performance.now();
       ffSetStatus('جارٍ التحقق من المنيو المعتمد…');
@@ -2301,7 +2308,7 @@
         const resp=await fetch(FF_API,{method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:'{}',cache:'no-store',signal:AbortSignal.timeout(9000)});
         if(!resp.ok)throw Error('HTTP '+resp.status);
         const data=await resp.json();
-        if(ffDialogOpen()){ffSetStatus('سيتم التحديث بعد إغلاق نافذة التخصيص');return false;}
+        if(ffDialogOpen(true)){ffSetStatus('سيتم التحديث بعد إغلاق نافذة التخصيص');return false;}
         ffApply(data,requestStart);ffSyncedAt=Date.now();
         ffSetStatus('المنيو متصل • آخر تحقق '+new Date(ffSyncedAt).toLocaleTimeString('ar-YE',{hour:'2-digit',minute:'2-digit'}));
         return true;
@@ -2314,13 +2321,13 @@
       if(Object.keys(ffPendingOfferQty).length){showToast('انتظر التحقق من العرض المحفوظ أولاً');if(!ffSyncPending)ffRefresh();return false;}
       const offerNeedsFresh=Object.keys(state.cart).some(ffIsOffer)&&performance.now()-ffOfferRequestStart>60000;
       if(!ffSyncedAt||Date.now()-ffSyncedAt>60000||ffSyncPending||offerNeedsFresh){showToast('تحقق من تحديث المنيو أولاً ثم راجع الطلب وأعد الإرسال');if(!ffSyncPending)ffRefresh();return false;}
-      for(const id of Object.keys(state.cart))if(ffIsOffer(id)&&!ffOfferAllowed(id)){showToast('العرض غير متاح لهذا الفرع أو انتهى؛ راجع السلة');return false;}
+      for(const id of Object.keys(state.cart))if(ffIsOffer(id)&&(!ffOfferAllowed(id)||!state.branch)){showToast('حدد فرعاً متاحاً للعرض قبل الإرسال');return false;}
       for(const id of Object.keys(state.cart))if(ITEM_MAP[id]?.available!==true){showToast('يوجد صنف غير متاح؛ احذفه من الطلب أولاً');return false;}
       return true;
     }
     document.getElementById('catalogSyncRetry').addEventListener('click',()=>ffRefresh());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden && Date.now()-ffSyncedAt>60000)ffRefresh();});
-    setInterval(()=>{if(!document.hidden&&!ffDialogOpen()&&Date.now()-ffSyncedAt>60000)ffRefresh();},15000);
+    setInterval(()=>{if(!document.hidden&&!ffDialogOpen(true)&&Date.now()-ffSyncedAt>60000)ffRefresh();},15000);
     window.addEventListener('online',()=>ffRefresh());
     setInterval(()=>ffExpireOffers(),1000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){ffExpireOffers();if(ffOffers.size||Object.keys(ffPendingOfferQty).length)ffRefresh();}});
@@ -2328,8 +2335,9 @@
     ffRefresh();
 
   </script>
-  <script src="./menu-metrics.js?v=1"></script>
-  <script src="./cart-lifecycle.js?v=3"></script>
+  <script src="./menu-metrics.js?v=2"></script>
+  <script src="./order-details.js?v=1"></script>
+  <script src="./cart-lifecycle.js?v=4"></script>
   <script src="./brand-motion.js?v=3" defer></script>
 </body>
 </html>
