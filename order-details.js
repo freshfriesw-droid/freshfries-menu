@@ -2398,7 +2398,7 @@ var qrcode = function() {
     '#ffLocalCard .ffnotice{background:#fff4dc;color:#713f12;padding:9px;border-radius:9px}';
   document.head.append(style);
   const modal=document.createElement('div');
-  modal.id='ffLocalCard';modal.hidden=true;modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');
+  modal.id='ffLocalCard';modal.hidden=true;modal.classList.add('hidden');modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');
   const panel=document.createElement('article');modal.append(panel);document.body.append(modal);
   let priorOverflow='',priorFocus=null, busy=false;
   function el(tag,txt,cls,parent=panel){
@@ -2407,10 +2407,10 @@ var qrcode = function() {
   function button(txt,fn,secondary=false){const b=el('button',txt,secondary?'ffsecondary':'');b.type='button';b.addEventListener('click',fn);return b;}
   function open(){
     if(modal.hidden){priorOverflow=document.body.style.overflow;priorFocus=document.activeElement;}
-    modal.hidden=false;document.body.style.overflow='hidden';
+    modal.hidden=false;modal.classList.remove('hidden');document.body.style.overflow='hidden';
   }
   function close(){
-    modal.hidden=true;document.body.style.overflow=priorOverflow;priorFocus?.focus?.({preventScroll:true});
+    modal.hidden=true;modal.classList.add('hidden');document.body.style.overflow=priorOverflow;priorFocus?.focus?.({preventScroll:true});if(!ffDialogOpen(true)&&Date.now()-ffSyncedAt>60000&&!ffSyncPending)void ffRefresh();
   }
   function sync(){
     const local=isLocal();
@@ -2436,7 +2436,7 @@ var qrcode = function() {
     if(!Array.isArray(p)||p.length!==5||!validText(p[0],80)||!Number.isSafeInteger(p[1])||!Array.isArray(p[2])||p[2].length===0||p[2].length>200||!validText(p[3],500)||!validText(p[4],30))throw Error('invalid order');
     if(![...byId('branchSelector').querySelectorAll('button')].some(b=>b.dataset.branch===p[0]))throw Error('invalid branch');
     for(const l of p[2]){
-      if(!Array.isArray(l)||l.length!==5||!validText(l[0],200)||!validQty(l[1])||!validMoney(l[2])||!Array.isArray(l[3])||l[3].length>30||!validText(l[4],40))throw Error('invalid line');
+      if(!Array.isArray(l)||l.length!==5||!validText(l[0],1000)||!validQty(l[1])||!validMoney(l[2])||!Array.isArray(l[3])||l[3].length>30||!validText(l[4],40))throw Error('invalid line');
       for(const a of l[3])if(!Array.isArray(a)||a.length!==3||!validText(a[0],150)||!validQty(a[1])||!validMoney(a[2]))throw Error('invalid addon');
     }
     if(!validMoney(totalOf(p)))throw Error('invalid total');return p;
@@ -2444,7 +2444,7 @@ var qrcode = function() {
   function snapshot(){
     const rows=Object.entries(state.cart).filter(([id,q])=>q>0&&ITEM_MAP[id]).map(([id,q])=>{
       const item=ITEM_MAP[id];
-      return [String(item.fullTitle||item.name)+lineLabel(id),q,Number(item.price),
+      return [String(item.fullTitle||item.name)+lineLabel(id)+(item.offer&&Array.isArray(item.items)?' — '+item.items.map(i=>i.qty+' × '+i.name).join('، '):''),q,Number(item.price),
         getSelectedAddonsList(id).map(a=>[String(a.name),Number(a.count),Number(a.price)]),
         BURGER_IDS.has(id)?String(getBurgerOnion(id)):''];
     });
@@ -2526,7 +2526,7 @@ var qrcode = function() {
       const p=snapshot(),payload=await encode(p);
       const link=location.origin+location.pathname+prefix+payload;
       if(link.length>1850)throw Error('الطلب كبير جداً للكود؛ يرجى تقسيمه إلى طلبين محليين.');
-      if(!isLocal()||state.branch!==p[0])throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
+      if(!isLocal()||state.branch!==p[0]||getCartStats().total!==totalOf(p))throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
       render(p,link);
     }catch(e){showToast(e.message&&/[\u0600-\u06ff]/.test(e.message)?e.message:'تعذر توليد الكود؛ راجع السلة وحاول مجدداً.');}
     finally{busy=false;send.disabled=false;}
