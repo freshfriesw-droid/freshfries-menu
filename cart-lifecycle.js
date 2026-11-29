@@ -52,7 +52,7 @@
     mode = kind;
     confirmationSignature = signature();
     byId('ffCartConfirmTitle').textContent = kind === 'sent' ? 'هل أرسلت الطلب بنجاح؟' : 'هل تريد إفراغ السلة بالكامل؟';
-    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'أكد الإرسال فقط إذا أرسلت الرسالة فعلياً في واتساب. يمكنك الاحتفاظ بالسلة للتعديل أو إعادة الإرسال.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب من السلة. لن يُرسل أي طلب.';
+    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'أكد الإرسال فقط إذا أرسلت الرسالة فعلياً في واتساب. يمكنك الاحتفاظ بالسلة للتعديل أو إعادة الإرسال.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
     byId('ffCartConfirmYes').textContent = kind === 'sent' ? 'نعم، بدء طلب جديد' : 'نعم، إفراغ السلة';
     openModal('ffCartConfirm');
   }
@@ -67,6 +67,7 @@
     window.FFOfferLifecycle?.clearPending();
     Object.keys(state.cart).forEach(removeLine);
     state.cart = {}; state.itemAddons = {}; state.itemOnion = {};
+    state.branch = ''; state.orderType = ''; ffRenderOfferList();
     state.editingAddonItemId = null; state.draftAddons = {}; state.draftOnion = 'بصل عادي';
     activeAssignItemId = null;
     byId('orderNotes').value = '';
