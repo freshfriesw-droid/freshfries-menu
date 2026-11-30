@@ -1237,6 +1237,7 @@
                 <!-- Left side (RTL): Dish Thumbnail on top + Add/Counter below -->
                 <div class="shrink-0 flex flex-col items-center gap-2">
                   ${thumbHtml}
+                  ${item.img ? `<span class="item-thumb -mt-1 text-[10px] font-bold text-stone-600 text-center leading-tight cursor-zoom-in" data-zoom-id="${item.id}" data-stop-card="true">اضغط مطوّلاً<br>لعرض الصورة</span>` : ''}
                   ${counterHtml}
                 </div>
               </div>
@@ -1751,6 +1752,8 @@
       const b=baseId(id); if(!ITEM_MAP[b] || ITEM_MAP[b].requiresMeal)return;
       if(delta>0 && ffIsOffer(b) && !ffOfferAllowed(b)){ffExpireOffers();showToast('العرض غير متاح حالياً لهذا الفرع');return;}
       if(delta>0 && ITEM_MAP[b].available===false){showToast("الصنف غير متاح حالياً");return;}
+      // Auto-prompt only when this catalog item first enters the current cart.
+      const shouldPromptAddons = promptAddonsOnFirst && delta>0 && isMeal(b) && menuQty(b)===0;
       let added=null;
       if(isMeal(b)) {
         if(delta>0) {for(let i=0;i<delta && menuQty(b)<999;i++)added=addMealLine(b);}
@@ -1759,7 +1762,7 @@
         const next=Math.min(999,(state.cart[b]||0)+delta);if(next<=0)removeLine(b);else state.cart[b]=next;
       }
       saveState();renderMenu();renderOrderSummaryAndBar();
-      if(added && promptAddonsOnFirst)openAddonsModal(added);
+      if(added && shouldPromptAddons)openAddonsModal(added);
     }
 
     function openModal(id) {
