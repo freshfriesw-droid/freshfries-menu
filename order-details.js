@@ -21,6 +21,91 @@
     </form>
   </div>`);
   const modalId='ffMissingOrderModal', form=byId('ffMissingOrderForm'), fields=byId('ffMissingOrderFields');
+
+  // Payment destination is determined by service, never by a stale selection.
+  const payDestinations={
+    'شارع القاهرة':{jeeb:[['الفترة الأولى','5540771'],['الفترة الثانية','5540773']],kuraimi:[['الفترة الأولى','1122200#1'],['الفترة الثانية','1122200#2']]},
+    'سام مول':{jeeb:[['','5540772']],kuraimi:[['','1122200#3']]},
+    'شارع الخمسين':{jeeb:[['','554077']],kuraimi:[['','1122200#4']]},
+    central:{jeeb:[['','5540774']],kuraimi:[['','1122200#5']]}
+  };
+  const payValid=(b,t)=>branches.includes(b)&&types.includes(t);
+  function payChoices(b,t){
+    if(!payValid(b,t))return [];
+    const local=t==='محلي', dest=local?payDestinations[b]:payDestinations.central;
+    if(!dest)return [];
+    return [{code:'cash',label:local?'كاش (دفع نقدي)':'دفع عند الاستلام',rows:[]},
+      {code:'jeeb',label:'محفظة جيب',rows:dest.jeeb},
+      {code:'kuraimi',label:'حاسب الكريمي',rows:dest.kuraimi}];
+  }
+  let payCode='',payContext='';
+  const payKey=(b,t)=>JSON.stringify([b,t]);
+  const payFind=(b,t,code)=>payChoices(b,t).find(x=>x.code===code);
+  const payOptionLabel=x=>x.label+(x.rows.length?' — '+x.rows.map(([period,num])=>num+(period?' ('+period+')':'')).join(' / '):'');
+  const paymentWrap=document.createElement('div');
+  paymentWrap.className='sm:col-span-2 rounded-2xl border border-stone-200 bg-white p-3 space-y-2';
+  paymentWrap.id='ffPaymentWrap';
+  paymentWrap.innerHTML='<label for="ffPaymentMethod" class="block text-sm font-extrabold text-stone-800">طريقة الدفع <span class="text-brand-red">*</span></label><select id="ffPaymentMethod" class="'+inputClass+'"></select><div id="ffPaymentAccounts" class="space-y-2" aria-live="polite"></div>';
+  byId('orderTypeSelector').parentElement.after(paymentWrap);
+  const paySelect=byId('ffPaymentMethod'),payAccounts=byId('ffPaymentAccounts');
+  function makePayOptions(select,b,t,code){
+    select.replaceChildren(new Option(payValid(b,t)?'اختر طريقة الدفع…':'حدد الفرع ونوع الطلب أولاً',''));
+    for(const x of payChoices(b,t))select.add(new Option(payOptionLabel(x),x.code));
+    select.disabled=!payValid(b,t);
+    select.value=payFind(b,t,code)?code:'';
+  }
+  function showPayAccounts(b,t,code){
+    payAccounts.replaceChildren();
+    const x=payFind(b,t,code);
+    if(!x||!x.rows.length)return;
+    const title=document.createElement('p');
+    title.className='text-xs font-extrabold text-stone-700';
+    title.textContent=t==='محلي'?'حسابات الفرع: '+b:'حساب خدمة العملاء المركزية';
+    payAccounts.append(title);
+    for(const [period,num] of x.rows){
+      const row=document.createElement('div');
+      row.className='flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-100 p-2';
+      const label=document.createElement('span');label.className='text-xs font-bold text-stone-700';label.textContent=period||x.label;
+      const number=document.createElement('b');number.dir='ltr';number.className='text-brand-red text-base tabular-nums';number.textContent=num;
+      const copy=document.createElement('button');copy.type='button';copy.className='rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white';copy.textContent='نسخ الرقم';copy.addEventListener('click',()=>copyText(num,'تم نسخ رقم الدفع'));
+      row.append(label,number,copy);payAccounts.append(row);
+    }
+    const note=document.createElement('p');note.className='text-xs text-stone-600';
+    note.textContent=(t==='محلي'&&b==='شارع القاهرة'?'تأكد من الفترة الحالية لدى الكاشير قبل التحويل. ':'')+'اختيار طريقة الدفع لا يعني تأكيد التحويل؛ يتم التحقق من الدفع لدى المطعم.';
+    payAccounts.append(note);
+  }
+  function syncPayment(){
+    const b=state.branch,t=state.orderType,key=payKey(b,t);
+    if(key!==payContext||!getCartStats().count){payCode='';payContext=key;}
+    makePayOptions(paySelect,b,t,payCode);showPayAccounts(b,t,payCode);
+  }
+  function setPayment(code){
+    syncPayment();
+    if(!payFind(state.branch,state.orderType,code))return false;
+    const changed=payCode!==code;payCode=code;
+    makePayOptions(paySelect,state.branch,state.orderType,payCode);showPayAccounts(state.branch,state.orderType,payCode);
+    if(changed)document.dispatchEvent(new Event('ffPaymentChanged'));
+    return true;
+  }
+  const currentPayment=()=>payContext===payKey(state.branch,state.orderType)&&getCartStats().count?payFind(state.branch,state.orderType,payCode):undefined;
+  paySelect.addEventListener('change',()=>{const code=paySelect.value;if(!code){payCode='';syncPayment();document.dispatchEvent(new Event('ffPaymentChanged'));return;}setPayment(code);});
+  const originalRender=renderOrderSummaryAndBar;
+  renderOrderSummaryAndBar=function(...args){const out=originalRender.apply(this,args);syncPayment();return out;};
+  const originalMessage=buildFormattedOrderMessage;
+  buildFormattedOrderMessage=function(...args){
+    const msg=originalMessage.apply(this,args),x=currentPayment();
+    if(!x)return msg;
+    return msg+'\n💳 طريقة الدفع: '+x.label+(x.rows.length?' — '+x.rows.map(([period,num])=>num+(period?' ('+period+')':'')).join(' / ')+' (بانتظار التحقق من التحويل)':'');
+  };
+  const originalValidate=validateBeforeAction;
+  validateBeforeAction=function(...args){
+    if(!originalValidate.apply(this,args))return false;
+    if(!currentPayment()){showToast('يرجى تحديد طريقة الدفع');paySelect.focus();return false;}
+    return true;
+  };
+  syncPayment();
+  window.FFPayment={current:currentPayment,choices:payChoices};
+
   let draft={}, opener=null;
   function error(msg){const e=byId('ffMissingOrderError');e.textContent=msg;e.classList.toggle('hidden',!msg);}
   function addField(key,title,choices){
@@ -29,13 +114,13 @@
     const input=document.createElement(choices?'select':'input');input.id=label.htmlFor;input.className=inputClass;input.dataset.key=key;
     if(choices){
       const placeholder=new Option('اختر…','');input.add(placeholder);
-      for(const choice of choices)input.add(new Option(choice,choice));
+      for(const choice of choices)input.add(typeof choice==='string'?new Option(choice,choice):new Option(payOptionLabel(choice),choice.code));
     }else{
       input.type=key==='customerPhone'?'tel':'text';input.dir=key==='customerPhone'?'ltr':'auto';input.maxLength=key==='customerPhone'?30:300;input.autocomplete=key==='customerPhone'?'tel':key==='recipientName'?'name':'street-address';
     }
     input.value=draft[key]||'';
     input.addEventListener('input',()=>{draft[key]=input.value;error('');});
-    if(key==='orderType')input.addEventListener('change',render);
+    if(key==='orderType'||key==='branch')input.addEventListener('change',()=>{draft.payment='';render();});
     wrap.append(label,input);fields.append(wrap);
   }
   function eligibleBranches(){return branches.filter(b=>Object.keys(state.cart).every(id=>!ffIsOffer(id)||ffOffers.get(id)?.branches.includes(b)));}
@@ -44,10 +129,12 @@
     if(!branches.includes(state.branch))addField('branch','اختر الفرع',eligibleBranches());
     if(!types.includes(state.orderType))addField('orderType','نوع الخدمة',types);
     for(const key of required(state.orderType||draft.orderType))if(!value(key))addField(key,fieldNames[key]);
+    const b=state.branch||draft.branch,t=state.orderType||draft.orderType;
+    if(!currentPayment()&&payValid(b,t))addField('payment','طريقة الدفع',payChoices(b,t));
   }
   function close(){closeModal(modalId);opener?.focus?.({preventScroll:true});}
   function openIfMissing(){
-    const missing=!branches.includes(state.branch)||!types.includes(state.orderType)||required(state.orderType).some(k=>!value(k));
+    const missing=!branches.includes(state.branch)||!types.includes(state.orderType)||required(state.orderType).some(k=>!value(k))||!currentPayment();
     if(!missing)return false;
     draft={};opener=document.activeElement;error('');render();openModal(modalId);fields.querySelector('select,input')?.focus();return true;
   }
@@ -58,9 +145,12 @@
     if(!eligibleBranches().includes(branch)){fail('branch','اختر فرعاً متاحاً لجميع العروض المختارة.');return;}
     if(!types.includes(type)){fail('orderType','حدد نوع الخدمة.');return;}
     for(const key of required(type))if(!(value(key)||String(draft[key]||'').trim())){fail(key,'يرجى إدخال '+fieldNames[key]+'.');return;}
+    const selected=currentPayment()?.code||draft.payment;
+    if(!payFind(branch,type,selected)){fail('payment','حدد طريقة الدفع.');return;}
     if(state.branch!==branch){options('branchSelector').find(b=>b.dataset.branch===branch)?.click();if(state.branch!==branch){error('تعذر تحديد الفرع، تحقق من العرض ثم حاول مجدداً.');return;}}
     if(state.orderType!==type)options('orderTypeSelector').find(b=>b.dataset.type===type)?.click();
     for(const key of required(type))if(!value(key)){const input=byId(key);input.value=String(draft[key]||'').trim();input.dispatchEvent(new Event('input',{bubbles:true}));}
+    if(!setPayment(selected)){error('تعذر تحديد طريقة الدفع؛ حاول مجدداً.');return;}
     close();
     byId('sendWhatsAppBtn').click();
   });
@@ -2433,12 +2523,13 @@ var qrcode = function() {
   const validText=(s,max)=>typeof s==='string'&&s.length<=max;
   function totalOf(p){return p[2].reduce((sum,line)=>sum+line[1]*line[2]+line[3].reduce((n,a)=>n+a[1]*a[2],0),0);}
   function checked(p){
-    if(!Array.isArray(p)||p.length!==5||!validText(p[0],80)||!Number.isSafeInteger(p[1])||!Array.isArray(p[2])||p[2].length===0||p[2].length>200||!validText(p[3],500)||!validText(p[4],30))throw Error('invalid order');
+    if(!Array.isArray(p)||![5,6].includes(p.length)||!validText(p[0],80)||!Number.isSafeInteger(p[1])||!Array.isArray(p[2])||p[2].length===0||p[2].length>200||!validText(p[3],500)||!validText(p[4],30))throw Error('invalid order');
     if(![...byId('branchSelector').querySelectorAll('button')].some(b=>b.dataset.branch===p[0]))throw Error('invalid branch');
     for(const l of p[2]){
       if(!Array.isArray(l)||l.length!==5||!validText(l[0],1000)||!validQty(l[1])||!validMoney(l[2])||!Array.isArray(l[3])||l[3].length>30||!validText(l[4],40))throw Error('invalid line');
       for(const a of l[3])if(!Array.isArray(a)||a.length!==3||!validText(a[0],150)||!validQty(a[1])||!validMoney(a[2]))throw Error('invalid addon');
     }
+    if(p.length===6&&!window.FFPayment.choices(p[0],'محلي').some(x=>x.code===p[5]))throw Error('invalid payment');
     if(!validMoney(totalOf(p)))throw Error('invalid total');return p;
   }
   function snapshot(){
@@ -2451,7 +2542,7 @@ var qrcode = function() {
     const notes=byId('orderNotes').value.trim();
     if(notes.length>500)throw Error('يرجى اختصار الملاحظات إلى 500 حرف.');
     const reference=crypto.randomUUID?crypto.randomUUID().slice(0,8).toUpperCase():Array.from(crypto.getRandomValues(new Uint8Array(4)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
-    const p=checked([state.branch,Date.now(),rows,notes,reference]);
+    const p=checked([state.branch,Date.now(),rows,notes,reference,window.FFPayment.current()?.code]);
     if(totalOf(p)!==getCartStats().total)throw Error('تعذر مطابقة الإجمالي، راجع السلة.');
     return p;
   }
@@ -2490,6 +2581,9 @@ var qrcode = function() {
     el('p',link?'اعرض الكود للكاشير ليقرأه بكاميرا جواله.':'طلب محلي — للمراجعة والإدخال لدى الكاشير.');
     el('p','الفرع: '+p[0]+' · مرجع: '+p[4]);
     el('p','وقت الإنشاء: '+new Date(p[1]).toLocaleString('ar-YE',{timeZone:'Asia/Aden'}));
+    const payment=window.FFPayment.choices(p[0],'محلي').find(x=>x.code===p[5]);
+    el('p','طريقة الدفع: '+(payment?.label||'غير محددة (كود سابق)'));
+    if(payment?.rows.length)el('p','الدفع الإلكتروني بانتظار التحقق من التحويل لدى الكاشير.','ffnotice');
     if(link){
       drawQR(link);
       el('p','لا توجد رسالة واتساب، ولم يُرسل الطلب إلى المطعم بعد.','ffnotice');
@@ -2526,7 +2620,7 @@ var qrcode = function() {
       const p=snapshot(),payload=await encode(p);
       const link=location.origin+location.pathname+prefix+payload;
       if(link.length>1850)throw Error('الطلب كبير جداً للكود؛ يرجى تقسيمه إلى طلبين محليين.');
-      if(!isLocal()||state.branch!==p[0]||getCartStats().total!==totalOf(p))throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
+      if(!isLocal()||state.branch!==p[0]||getCartStats().total!==totalOf(p)||window.FFPayment.current()?.code!==p[5])throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
       render(p,link);
     }catch(e){showToast(e.message&&/[\u0600-\u06ff]/.test(e.message)?e.message:'تعذر توليد الكود؛ راجع السلة وحاول مجدداً.');}
     finally{busy=false;send.disabled=false;}
