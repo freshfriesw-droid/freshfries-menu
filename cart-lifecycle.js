@@ -106,6 +106,7 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode) keep(); });
   ['customerPhone','recipientName','customerAddress','orderNotes'].forEach(id => byId(id).addEventListener('input', cancelOnEdit));
   ['branchSelector','orderTypeSelector'].forEach(id => byId(id).addEventListener('click', e => { if (e.target.closest('button')) cancelOnEdit(); }));
+  document.addEventListener('ffPaymentChanged', cancelOnEdit);
   document.addEventListener('visibilitychange', onReturn);
   window.addEventListener('focus', onReturn);
   window.addEventListener('pageshow', onReturn);
