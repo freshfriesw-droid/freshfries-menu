@@ -71,7 +71,7 @@
       row.append(label,number,copy);payAccounts.append(row);
     }
     const note=document.createElement('p');note.className='text-xs text-stone-600';
-    note.textContent=(t==='محلي'&&x.rows.length>1?'تأكد من اسم الكاشير الحالي قبل التحويل. ':'')+'اختيار طريقة الدفع لا يعني تأكيد التحويل؛ يتم التحقق من الدفع لدى المطعم.';
+    note.textContent=(t==='محلي'&&x.rows.length>1?'تأكد من اسم الكاشير الحالي قبل التحويل. ':'')+'اختيار طريقة الدفع لا يعني تأكيد التحويل؛ يتم التحقق من الدفع لدى المطعم'+((t==='توصيل'||t==='حجز')?'، أو إرفاق إشعار التحويل مع رسالة الطلب عبر واتساب.':'.');
     payAccounts.append(note);
   }
   function syncPayment(){
