@@ -24,9 +24,9 @@
 
   // Payment destination is determined by service, never by a stale selection.
   const payDestinations={
-    'شارع القاهرة':{jeeb:[['الفترة الأولى – أحمد محفوظ','5540771'],['الفترة الثانية – رضوان اليتيم','5540773']],kuraimi:[['الفترة الأولى – أحمد محفوظ','1122200#1'],['الفترة الثانية – رضوان اليتيم','1122200#2']]},
+    'شارع القاهرة':{jeeb:[['الفترة الأولى – الكاشير أحمد محفوظ','5540771'],['الفترة الثانية – الكاشير رضوان اليتيم','5540773']],kuraimi:[['الفترة الأولى – الكاشير أحمد محفوظ','1122200#1'],['الفترة الثانية – الكاشير رضوان اليتيم','1122200#2']]},
     'سام مول':{jeeb:[['','5540772']],kuraimi:[['','1122200#3']]},
-    'شارع الخمسين':{jeeb:[['','554077']],kuraimi:[['محمد الخطيب','1122200#4'],['عاهد السالمي','1122200#6']]},
+    'شارع الخمسين':{jeeb:[['','554077']],kuraimi:[['الكاشير محمد الخطيب','1122200#4'],['الكاشير عاهد السالمي','1122200#6']]},
     central:{jeeb:[['','5540774']],kuraimi:[['','1122200#5']]}
   };
   const payValid=(b,t)=>branches.includes(b)&&types.includes(t);
@@ -54,25 +54,25 @@
     select.disabled=!payValid(b,t);
     select.value=payFind(b,t,code)?code:'';
   }
-  function showPayAccounts(b,t,code){
-    payAccounts.replaceChildren();
+  function showPayAccounts(b,t,code,target=payAccounts){
+    target.replaceChildren();
     const x=payFind(b,t,code);
     if(!x||!x.rows.length)return;
     const title=document.createElement('p');
     title.className='text-xs font-extrabold text-stone-700';
     title.textContent=t==='محلي'?'حسابات الفرع: '+b:'حساب خدمة العملاء المركزية';
-    payAccounts.append(title);
+    target.append(title);
     for(const [period,num] of x.rows){
       const row=document.createElement('div');
       row.className='flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-100 p-2';
       const label=document.createElement('span');label.className='text-xs font-bold text-stone-700';label.textContent=period||x.label;
       const number=document.createElement('b');number.dir='ltr';number.className='text-brand-red text-base tabular-nums';number.textContent=num;
-      const copy=document.createElement('button');copy.type='button';copy.className='rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white';copy.textContent='نسخ الرقم';copy.addEventListener('click',()=>copyText(num,'تم نسخ رقم الدفع'));
-      row.append(label,number,copy);payAccounts.append(row);
+      const copy=document.createElement('button');copy.type='button';copy.className='inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white';copy.setAttribute('aria-label','نسخ الرقم '+num);copy.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h11v1"/></svg><span>نسخ الرقم</span>';copy.addEventListener('click',()=>copyText(num,'تم نسخ رقم الدفع'));
+      row.append(label,number,copy);target.append(row);
     }
     const note=document.createElement('p');note.className='text-xs text-stone-600';
     note.textContent=(t==='محلي'&&x.rows.length>1?'تأكد من اسم الكاشير الحالي قبل التحويل. ':'')+'اختيار طريقة الدفع لا يعني تأكيد التحويل؛ يتم التحقق من الدفع لدى المطعم'+((t==='توصيل'||t==='حجز')?'، أو إرفاق إشعار التحويل مع رسالة الطلب عبر واتساب.':'.');
-    payAccounts.append(note);
+    target.append(note);
   }
   function syncPayment(){
     const b=state.branch,t=state.orderType,key=payKey(b,t);
@@ -122,6 +122,11 @@
     input.addEventListener('input',()=>{draft[key]=input.value;error('');});
     if(key==='orderType'||key==='branch')input.addEventListener('change',()=>{draft.payment='';render();});
     wrap.append(label,input);fields.append(wrap);
+    if(key==='payment'){
+      const preview=document.createElement('div');preview.id='ffMissingPaymentAccounts';preview.className='space-y-2';preview.setAttribute('aria-live','polite');wrap.append(preview);
+      const syncDraftPayment=()=>{draft.payment=input.value;showPayAccounts(state.branch||draft.branch,state.orderType||draft.orderType,draft.payment,preview);};
+      input.addEventListener('change',syncDraftPayment);syncDraftPayment();
+    }
   }
   function eligibleBranches(){return branches.filter(b=>Object.keys(state.cart).every(id=>!ffIsOffer(id)||ffOffers.get(id)?.branches.includes(b)));}
   function render(){
