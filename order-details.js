@@ -2532,17 +2532,16 @@ var qrcode = function() {
     if(![...byId('branchSelector').querySelectorAll('button')].some(b=>b.dataset.branch===p[0]))throw Error('invalid branch');
     for(const l of p[2]){
       if(!Array.isArray(l)||l.length!==5||!validText(l[0],1000)||!validQty(l[1])||!validMoney(l[2])||!Array.isArray(l[3])||l[3].length>30||!validText(l[4],40))throw Error('invalid line');
-      for(const a of l[3])if(!Array.isArray(a)||a.length!==3||!validText(a[0],150)||!validQty(a[1])||!validMoney(a[2]))throw Error('invalid addon');
+      for(const a of l[3])if(!Array.isArray(a)||a.length!==3||!validText(a[0],150)||!Number.isSafeInteger(a[1])||a[1]<1||a[1]>99*l[1]||!validMoney(a[2]))throw Error('invalid addon');
     }
     if(p.length===6&&!window.FFPayment.choices(p[0],'محلي').some(x=>x.code===p[5]))throw Error('invalid payment');
     if(!validMoney(totalOf(p)))throw Error('invalid total');return p;
   }
   function snapshot(){
-    const rows=Object.entries(state.cart).filter(([id,q])=>q>0&&ITEM_MAP[id]).map(([id,q])=>{
-      const item=ITEM_MAP[id];
-      return [String(item.fullTitle||item.name)+lineLabel(id)+(item.offer&&Array.isArray(item.items)?' — '+item.items.map(i=>i.qty+' × '+i.name).join('، '):''),q,Number(item.price),
-        getSelectedAddonsList(id).map(a=>[String(a.name),Number(a.count),Number(a.price)]),
-        BURGER_IDS.has(id)?String(getBurgerOnion(id)):''];
+    const rows=groupedCartEntries().map(({item,qty,addons,onion})=>{
+      return [String(item.fullTitle||item.name)+(item.offer&&Array.isArray(item.items)?' — '+item.items.map(i=>i.qty+' × '+i.name).join('، '):''),qty,Number(item.price),
+        addons.map(a=>[String(a.name),Number(a.count),Number(a.price)]),
+        String(onion)];
     });
     const notes=byId('orderNotes').value.trim();
     if(notes.length>500)throw Error('يرجى اختصار الملاحظات إلى 500 حرف.');
