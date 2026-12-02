@@ -1346,6 +1346,26 @@
       return { count, total };
     }
 
+    function groupedCartEntries() {
+      const groups = new Map();
+      for (const [id, qty] of Object.entries(state.cart)) {
+        if (qty <= 0 || !ITEM_MAP[id]) continue;
+        const item = ITEM_MAP[id];
+        const onion = getBurgerOnion(id);
+        const addons = getSelectedAddonsList(id).sort((a,b)=>a.id.localeCompare(b.id));
+        const key = JSON.stringify([baseId(id), item.price, onion, addons.map(a=>[a.id,a.count/qty,a.price])]);
+        let g = groups.get(key);
+        if (!g) {
+          g = {id, item, qty:0, onion, addons:addons.map(a=>({...a,count:0})), lineTotal:0};
+          groups.set(key,g);
+        }
+        g.qty += qty;
+        g.lineTotal += item.price*qty + getTotalAddonsCost(id);
+        addons.forEach((a,i)=>{g.addons[i].count+=a.count;});
+      }
+      return [...groups.values()];
+    }
+
     let ffPreviousCartCount=0;
     function renderOrderSummaryAndBar() {
       const { count, total } = getCartStats();
@@ -1370,7 +1390,7 @@
         clearBtn.classList.add('hidden');
       }
 
-      const entries = Object.entries(state.cart).filter(([id, qty]) => qty > 0 && ITEM_MAP[id]);
+      const entries = groupedCartEntries();
       if (entries.length === 0) {
         list.innerHTML = `
           <div class="py-7 text-center text-xs sm:text-sm text-stone-500">
@@ -1378,11 +1398,7 @@
           </div>
         `;
       } else {
-        list.innerHTML = entries.map(([id, qty]) => {
-          const item = ITEM_MAP[id];
-          const addons = getSelectedAddonsList(id);
-          const addonsCost = getTotalAddonsCost(id);
-          const lineTotal = (item.price * qty) + addonsCost;
+        list.innerHTML = entries.map(({id, item, qty, addons, lineTotal}) => {
           const hasRules = Boolean(MEAL_ADDON_RULES[id]);
 
           const onionLineHtml = BURGER_IDS.has(id)
@@ -1399,14 +1415,14 @@
           const editAddonsBtn = hasRules
             ? `<button type="button" data-open-addons="${id}" class="mt-1.5 inline-flex items-center gap-1 text-[11px] font-extrabold text-brand-red hover:underline">
                  <i data-lucide="sliders-horizontal" class="w-3 h-3"></i>
-                 <span>${addons.length > 0 ? 'تعديل الإضافات' : 'إضافة إضافات للوجبة'}</span>
+                 <span>${qty > 1 ? 'تخصيص وجبة من المجموعة' : (addons.length > 0 ? 'تعديل الإضافات' : 'إضافة إضافات للوجبة')}</span>
                </button>`
             : '';
 
           return `
             <div class="py-3.5 flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1">
-                <div class="text-sm sm:text-base font-extrabold text-stone-900">${qty} ${item.fullTitle}${lineLabel(id)}</div>
+                <div class="text-sm sm:text-base font-extrabold text-stone-900">${qty} ${item.fullTitle}</div>
                 ${onionLineHtml}
                 ${addonsDetailHtml}
                 <div class="mt-1.5 text-sm font-extrabold text-brand-red">= ${formatPrice(lineTotal)}</div>
@@ -1659,7 +1675,7 @@
     }
 
     function buildFormattedOrderMessage() {
-      const entries = Object.entries(state.cart).filter(([id, qty]) => qty > 0 && ITEM_MAP[id]);
+      const entries = groupedCartEntries();
       const { total } = getCartStats();
       const phone = document.getElementById('customerPhone').value.trim();
       const recipient = document.getElementById('recipientName').value.trim();
@@ -1672,17 +1688,18 @@
         '📋 الأصناف المختارة:'
       ];
 
-      entries.forEach(([id, qty]) => {
-        const item = ITEM_MAP[id];
-        const lineTotal = (item.price * qty) + getTotalAddonsCost(id);
-        lines.push(`${qty} ${item.fullTitle}${lineLabel(id)}`);
+      entries.forEach(({id, item, qty, addons, lineTotal}) => {
+        lines.push(`${qty} ${item.fullTitle}`);
+        if(!item.offer && !BURGER_IDS.has(id) && !addons.length) {
+          lines[lines.length-1] += ` = ${formatPrice(lineTotal)}`;
+          return;
+        }
         if(item.offer){lines.push('   ↳ محتويات العرض (لكل باقة):');item.items.forEach(o=>lines.push(`     ${o.qty} ${o.name}`));}
         if (BURGER_IDS.has(id)) {
-          lines.push(`   ↳ نوع البصل: ${getBurgerOnion(id)}`);
+          lines.push(`   ↳ ${getBurgerOnion(id)}`);
         }
-        const addons = getSelectedAddonsList(id);
         if (addons.length > 0) {
-          lines.push('   ↳ إضافات الوجبة:');
+          lines.push('   ↳ الإضافات (إجمالي المجموعة):');
           addons.forEach(a => {
             lines.push(`     ${a.count} ${a.name}`);
           });
@@ -1748,7 +1765,7 @@
       return true;
     }
 
-    function updateQty(id, delta, promptAddonsOnFirst = false) {
+    function updateQty(id, delta, promptAddonsOnFirst = false, copyGroup = false) {
       const b=baseId(id); if(!ITEM_MAP[b] || ITEM_MAP[b].requiresMeal)return;
       if(delta>0 && ffIsOffer(b) && !ffOfferAllowed(b)){ffExpireOffers();showToast('العرض غير متاح حالياً لهذا الفرع');return;}
       if(delta>0 && ITEM_MAP[b].available===false){showToast("الصنف غير متاح حالياً");return;}
@@ -1756,7 +1773,7 @@
       const shouldPromptAddons = promptAddonsOnFirst && delta>0 && isMeal(b) && menuQty(b)===0;
       let added=null;
       if(isMeal(b)) {
-        if(delta>0) {for(let i=0;i<delta && menuQty(b)<999;i++)added=addMealLine(b);}
+        if(delta>0) {for(let i=0;i<delta && menuQty(b)<999;i++){added=addMealLine(b);if(copyGroup && id.includes('~') && state.cart[id]){const copied=cleanAddons(added,state.itemAddons[id]);if(Object.keys(copied).length)state.itemAddons[added]=copied;if(BURGER_IDS.has(added))state.itemOnion[added]=getBurgerOnion(id);}}}
         else {for(let i=0;i<Math.abs(delta);i++){const k=id.includes('~')?id:unitKeys(b).at(-1);if(k&&state.cart[k])removeLine(k);}}
       } else {
         const next=Math.min(999,(state.cart[b]||0)+delta);if(next<=0)removeLine(b);else state.cart[b]=next;
@@ -1981,7 +1998,7 @@
       if (!btn) return;
       const id = btn.dataset.id;
       const delta = btn.dataset.action === 'inc' ? 1 : -1;
-      updateQty(id, delta, false);
+      updateQty(id, delta, false, true);
     });
 
     // Add-ons Modal Event Listeners
@@ -2339,7 +2356,7 @@
 
   </script>
   <script src="./menu-metrics.js?v=2"></script>
-  <script src="./order-details.js?v=7"></script>
+  <script src="./order-details.js?v=8"></script>
   <script src="./cart-lifecycle.js?v=5"></script>
   <script src="./brand-motion.js?v=3" defer></script>
 </body>
