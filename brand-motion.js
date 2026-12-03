@@ -1,6 +1,7 @@
 /* Fresh Fries: non-blocking animated logo only. */
 (() => {
   'use strict';
+  if (typeof FF360_ITEMS_MODE !== 'undefined' && FF360_ITEMS_MODE) return;
   const still=document.querySelector('header img[alt="شعار فريش فرايز"]');
   if(!still || document.getElementById('ffBrandMotion')) return;
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');

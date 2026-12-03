@@ -1,6 +1,7 @@
 /* Fresh Fries V14 — confirmed cart lifecycle */
 (() => {
   'use strict';
+  if (typeof FF360_ITEMS_MODE !== 'undefined' && FF360_ITEMS_MODE) return;
   const key = 'fresh_fries_whatsapp_pending_v1';
   const byId = id => document.getElementById(id);
   const sort = o => Object.fromEntries(Object.keys(o || {}).sort().map(k => [k, o[k] && typeof o[k] === 'object' ? sort(o[k]) : o[k]]));

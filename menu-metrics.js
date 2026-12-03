@@ -1,6 +1,7 @@
 /* Fresh Fries anonymous menu counters; no customer or order data transmitted. */
 (() => {
   'use strict';
+  if (typeof FF360_ITEMS_MODE !== 'undefined' && FF360_ITEMS_MODE) return;
   const footer=document.querySelector('footer');
   if(!footer||document.getElementById('ffMenuCounters'))return;
   footer.insertAdjacentHTML('beforeend',`<section id="ffMenuCounters" aria-label="إحصائيات المنيو" class="mt-4 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-sm text-stone-900">

@@ -1,6 +1,7 @@
 /* Fresh Fries — complete only missing order details before WhatsApp. */
 (() => {
   'use strict';
+  if (typeof FF360_ITEMS_MODE !== 'undefined' && FF360_ITEMS_MODE) return;
   const byId=id=>document.getElementById(id);
   const options=id=>[...byId(id).querySelectorAll('button')];
   const value=id=>byId(id).value.trim();
@@ -2467,6 +2468,7 @@ var qrcode = function() {
 /* Fresh Fries — distinct offers + local QR order card (no WhatsApp, no personal contact data). */
 (() => {
   'use strict';
+  if (typeof FF360_ITEMS_MODE !== 'undefined' && FF360_ITEMS_MODE) return;
   const byId=id=>document.getElementById(id);
   const isLocal=()=>/محلي|داخل المطعم/.test(String(state.orderType||''));
   const prefix='#ff-local-v1=';

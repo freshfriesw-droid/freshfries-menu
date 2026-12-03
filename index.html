@@ -5,6 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>منيو فريش فرايز | Fresh Fries Menu</title>
   <meta name="fresh-fries-menu-version" content="14-approved-connected-2026-11-29">
+  <script>
+    const FF360_ITEMS_MODE = new URLSearchParams(location.search).get('ff360') === 'items';
+    if (FF360_ITEMS_MODE) document.documentElement.classList.add('ff360-items-mode');
+  </script>
+  <style id="ff360-items-mode-style">
+    html.ff360-items-mode body > header, html.ff360-items-mode body > footer,
+    html.ff360-items-mode [data-ff360-public], html.ff360-items-mode #branchesModal,
+    html.ff360-items-mode #socialsModal, html.ff360-items-mode #sec-offers a,
+    html.ff360-items-mode #sec-offers [data-open-socials] {display:none!important}
+    html.ff360-items-mode #ff360-transfer {min-height:44px;width:100%;background:#ce1425;color:white;border:0;border-radius:16px;padding:12px;font-weight:800;margin-top:12px}
+    html.ff360-items-mode #ff360-transfer:disabled {opacity:.45;cursor:not-allowed}
+    html.ff360-items-mode #ff360-bridge-status {font-size:12px;color:#57534e;margin:8px 0}
+    html.ff360-items-mode #menuContainer [data-card-id][aria-disabled=true] {opacity:.55;cursor:not-allowed}
+  </style>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/600.css">
@@ -190,7 +204,7 @@
   <!-- Main Menu Content -->
   <main class="max-w-3xl mx-auto px-4 pt-5 sm:px-6">
     <!-- Quality & Ingredients Source Banner -->
-    <section aria-label="جودة ومصدر مكوناتنا" class="mb-5 rounded-2xl border-2 border-brand-red/20 bg-white/95 p-3.5 sm:p-4 shadow-xs">
+    <section data-ff360-public aria-label="جودة ومصدر مكوناتنا" class="mb-5 rounded-2xl border-2 border-brand-red/20 bg-white/95 p-3.5 sm:p-4 shadow-xs">
       <div class="flex items-center gap-2 mb-3">
         <span class="w-6 h-6 rounded-lg bg-brand-red/10 text-brand-red flex items-center justify-center shrink-0">
           <i data-lucide="award" class="w-3.5 h-3.5"></i>
@@ -298,7 +312,7 @@
         </div>
 
         <!-- Customer Details Form -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+        <div data-ff360-public class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
           <!-- Branch Selection -->
           <div class="sm:col-span-2">
             <label class="block text-xs sm:text-sm font-extrabold text-stone-700 mb-2">اختر الفرع</label>
@@ -368,7 +382,7 @@
         </div>
 
         <!-- Action Buttons: WhatsApp, Copy, Share -->
-        <div class="pt-1 space-y-2.5">
+        <div data-ff360-public class="pt-1 space-y-2.5">
           <button id="sendWhatsAppBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm sm:text-base font-extrabold shadow-md shadow-emerald-900/15 transition">
             <i data-lucide="send" class="w-4 h-4"></i>
             <span>إرسال الطلب جاهزاً عبر واتساب خدمة العملاء</span>
@@ -998,7 +1012,7 @@
     const ffIsOffer = id => typeof id==='string' && /^ofr_FF-OFR-[0-9]{3,}$/.test(id);
     const ffPendingOfferQty = {};
     try {
-      const parsed=JSON.parse(localStorage.getItem('fresh_fries_state_v4')||'null');
+      const parsed=FF360_ITEMS_MODE ? null : JSON.parse(localStorage.getItem('fresh_fries_state_v4')||'null');
       if(parsed && parsed.cart && typeof parsed.cart==='object') for(const [k,v] of Object.entries(parsed.cart)){
         const n=Math.min(999,Math.floor(Number(v)||0));if(n<=0)continue;
         if(ffIsOffer(k)){ffPendingOfferQty[k]=n;continue;}
@@ -1008,7 +1022,7 @@
         if(BURGER_IDS.has(k))state.itemOnion[k]=ONION_OPTIONS.includes(parsed.itemOnion?.[k])?parsed.itemOnion[k]:ONION_OPTIONS[0];
       }
     } catch(e){}
-    function saveState(){try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:{...ffPendingOfferQty,...state.cart},itemAddons:state.itemAddons,itemOnion:state.itemOnion}));}catch(e){}}
+    function saveState(){if(FF360_ITEMS_MODE)return;try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:{...ffPendingOfferQty,...state.cart},itemAddons:state.itemAddons,itemOnion:state.itemOnion}));}catch(e){}}
 
     function getBurgerOnion(itemId) {
       if (!BURGER_IDS.has(itemId)) return '';
@@ -1369,7 +1383,7 @@
     let ffPreviousCartCount=0;
     function renderOrderSummaryAndBar() {
       const { count, total } = getCartStats();
-      if(ffPreviousCartCount>0 && count===0 && !Object.keys(ffPendingOfferQty).length){state.branch='';state.orderType='';ffRenderOfferList();renderMenu();}
+      if(!FF360_ITEMS_MODE && ffPreviousCartCount>0 && count===0 && !Object.keys(ffPendingOfferQty).length){state.branch='';state.orderType='';ffRenderOfferList();renderMenu();}
       ffPreviousCartCount=count;
       const bar = document.getElementById('cartBar');
       const clearBtn = document.getElementById('clearCartBtn');
@@ -1729,6 +1743,7 @@
     }
 
     function validateBeforeAction() {
+      if (FF360_ITEMS_MODE) return false;
       if (!ffOrderReady()) return false;
       if (getCartStats().count === 0) {
         showToast('الرجاء اختيار صنف واحد على الأقل من المنيو');
@@ -2113,6 +2128,7 @@
     });
 
     document.getElementById('clearCartBtn').addEventListener('click', () => {
+      if (FF360_ITEMS_MODE) { for (const id of Object.keys(state.cart)) removeLine(id); renderMenu();renderOrderSummaryAndBar();return; }
       if (!window.FFCartLifecycle) { showToast('جارٍ تحميل أدوات السلة؛ أعد المحاولة'); return; }
       window.FFCartLifecycle.requestClear();
     });
@@ -2134,6 +2150,7 @@
     });
 
     document.getElementById('sendWhatsAppBtn').addEventListener('click', () => {
+      if (FF360_ITEMS_MODE) return;
       if (getCartStats().count && window.FFOrderDetails?.openIfMissing()) return;
       if (!validateBeforeAction()) return;
       const msg = buildFormattedOrderMessage();
@@ -2176,6 +2193,7 @@
     });
 
     document.getElementById('shareMenuBtn').addEventListener('click', () => {
+      if (FF360_ITEMS_MODE) return;
       const shareData = {
         title: 'منيو فريش فرايز',
         text: 'تصفح منيو مطعم فريش فرايز (صنعاء: القاهرة · سام مول · الخمسين)',
@@ -2352,12 +2370,71 @@
     setInterval(()=>ffExpireOffers(),1000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){ffExpireOffers();if(ffOffers.size||Object.keys(ffPendingOfferQty).length)ffRefresh();}});
     window.addEventListener('pageshow',e=>{if(e.persisted){ffExpireOffers();ffRefresh();}});
+
+    // FF360: the same product renderer and rules, with a strictly isolated internal draft.
+    // This transport never authorizes a sale. The host must verify SKU, prices, rules,
+    // branch, session, freshness and parser round-trip before accepting selected lines.
+    if (FF360_ITEMS_MODE) {
+      const parentOrigin='https://freshfriesz.com';
+      const branchNames=new Set(['شارع القاهرة','سام مول','شارع الخمسين']);
+      const publicNodes='body > header,body > footer,[data-ff360-public],#branchesModal,#socialsModal';
+      for(const node of document.querySelectorAll(publicNodes)){node.inert=true;node.setAttribute('aria-hidden','true');}
+      const isPublicAction=e=>e.target?.closest?.(publicNodes+',#sec-offers a,#sec-offers [data-open-socials]');
+      document.addEventListener('click',e=>{if(isPublicAction(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
+      const summary=document.getElementById('orderSummarySection');
+      summary.querySelector('h2').textContent='ملخص الأصناف المختارة';
+      summary.querySelector('h2').nextElementSibling.textContent='الأصناف والإضافات فقط — دون بيانات عميل أو إرسال طلب';
+      const cartText=document.querySelector('#jumpToSummaryBtn .text-right');
+      if(cartText){cartText.firstElementChild.textContent='عرض الأصناف المختارة';cartText.lastElementChild.textContent='راجع الكميات والإضافات';}
+      const status=document.createElement('p');status.id='ff360-bridge-status';status.setAttribute('role','status');status.textContent='عرض الأصناف من المرجع المركزي';
+      const transfer=document.createElement('button');transfer.type='button';transfer.id='ff360-transfer';transfer.textContent='اعتماد الأصناف في مسودة النظام';transfer.disabled=true;transfer.hidden=true;
+      summary.lastElementChild.append(status,transfer);
+      let ctx=null, sending=false, completed=false, replyTimer=0;
+      const validNonce=n=>typeof n==='string'&&/^[0-9a-f]{32}$/i.test(n);
+      function setContext(m){
+        if(ctx||!validNonce(m.nonce)||!['view','order','burger'].includes(m.scope)||!['',...branchNames].includes(m.branch))return;
+        ctx=Object.freeze({nonce:m.nonce,scope:m.scope,branch:m.branch});state.branch=m.branch;
+        if(m.scope==='burger'){
+          state.activeCategory='burger';
+          // Burger workflow is a subset of the same menu, not a separate catalog.
+          document.getElementById('categoryTabs').addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();},true);
+          document.getElementById('resetFilterBtn').addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();state.searchQuery='';document.getElementById('searchInput').value='';renderMenu();},true);
+          document.getElementById('categoryTabs').style.display='none';
+        }
+        transfer.hidden=m.scope==='view';transfer.disabled=m.scope==='view';
+        status.textContent=m.scope==='view'?'عرض الأصناف الرسمي المتصل': 'اعتماد الأصناف ينقلها إلى المسودة فقط؛ الحفظ من نظام التشغيل';
+        ffRenderOfferList();renderTabs();renderMenu();renderOrderSummaryAndBar();
+      }
+      window.addEventListener('message',e=>{
+        if(e.origin!==parentOrigin||e.source!==window.parent||window.parent===window)return;
+        const m=e.data;if(!m||typeof m!=='object')return;
+        if(m.type==='ff360:context')setContext(m);
+        if(m.type==='ff360:result'&&ctx&&m.nonce===ctx.nonce&&sending){clearTimeout(replyTimer);sending=false;completed=m.ok===true;transfer.disabled=completed||ctx.scope==='view';status.textContent=completed?'تم نقل الأصناف إلى المسودة': 'لم تنقل الأصناف؛ راجع البيانات في النظام';}
+      });
+      transfer.addEventListener('click',async()=>{
+        if(!ctx||ctx.scope==='view'||sending||completed||window.parent===window||ffDialogOpen())return;
+        const before=JSON.stringify([state.cart,state.itemAddons,state.itemOnion,getCartStats().total]);
+        sending=true;transfer.disabled=true;let awaiting=false;
+        try{
+          if(!await ffRefresh()||!ffOrderReady()||before!==JSON.stringify([state.cart,state.itemAddons,state.itemOnion,getCartStats().total])){status.textContent='راجع الأصناف بعد تحديث المنيو ثم أعد الاعتماد';return;}
+          const entries=Object.entries(state.cart);
+          if(!entries.length||entries.length>100){status.textContent='حدد من 1 إلى 100 سطر صنف';return;}
+          const lines=entries.map(([id,quantity])=>({id,option_id:baseId(id),sku:ITEM_MAP[id].sku,quantity,unit_price:ITEM_MAP[id].price,onion:BURGER_IDS.has(id)?getBurgerOnion(id):null,addons:getSelectedAddonsList(id).map(a=>({id:a.id,sku:a.sku,quantity:a.count,unit_price:a.price}))}));
+          if(ctx.scope==='burger'&&lines.some(l=>!/^b[1-4]$/.test(l.option_id)))throw Error('burger subset');
+          window.parent.postMessage({type:'ff360:selection',nonce:ctx.nonce,version:'V14',branch:ctx.branch,lines,total:getCartStats().total},parentOrigin);
+          awaiting=true;status.textContent='جارٍ التحقق في النظام…';
+          replyTimer=setTimeout(()=>{sending=false;completed=true;transfer.disabled=true;status.textContent='تعذر تأكيد الاستلام؛ أغلق النافذة وراجع المسودة قبل المحاولة مجدداً';},10000);
+        }catch(e){status.textContent='تعذر اعتماد الأصناف؛ راجع السلة';}
+        finally{if(!awaiting){sending=false;transfer.disabled=completed||!ctx||ctx.scope==='view';}}
+      });
+      if(window.parent!==window)window.parent.postMessage({type:'ff360:ready',version:'V14'},parentOrigin);
+    }
     ffRefresh();
 
   </script>
-  <script src="./menu-metrics.js?v=2"></script>
-  <script src="./order-details.js?v=8"></script>
-  <script src="./cart-lifecycle.js?v=5"></script>
-  <script src="./brand-motion.js?v=3" defer></script>
+  <script src="./menu-metrics.js?v=2-ff360-items1"></script>
+  <script src="./order-details.js?v=8-ff360-items1"></script>
+  <script src="./cart-lifecycle.js?v=5-ff360-items1"></script>
+  <script src="./brand-motion.js?v=3-ff360-items1" defer></script>
 </body>
 </html>
