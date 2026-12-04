@@ -1,0 +1,38 @@
+"""Read-only deployment parity; compare actual hosted bytes to checked-out release."""
+import hashlib, re, time, urllib.request, urllib.parse
+from pathlib import Path
+
+root=Path(__file__).resolve().parents[1]
+origin='https://menu.freshfriesz.com/'
+source=(root/'index.html').read_bytes()
+beacon=re.compile(rb'<script type="module" src="https://static\.cloudflareinsights\.com/beacon\.min\.js/v[0-9a-f]+" integrity="sha512-[A-Za-z0-9+/=]+" data-cf-beacon=\'\{[^<>\r\n]*\}\' crossorigin="anonymous"></script>\n(?=</body>\s*</html>\s*\Z)')
+paths=re.findall(rb'<script\b[^>]+src="(\./[^"]+\.js(?:\?[^"]*)?)"',source)
+assert len(paths)==4 and len(set(paths))==4
+checks=[('',source,True),('index.html',source,True),('?ff360=items',source,True)]
+for raw in paths:
+    path=raw.decode().removeprefix('./')
+    local=path.split('?')[0]
+    assert '/' not in local
+    checks.append((path,(root/local).read_bytes(),False))
+for attempt in range(12):
+    failures=[]
+    for path, expected, html in checks:
+        url=urllib.parse.urljoin(origin,path)
+        try:
+            req=urllib.request.Request(url,headers={'User-Agent':'FF360 release parity QA','Cache-Control':'no-cache','Pragma':'no-cache'})
+            with urllib.request.urlopen(req,timeout=15) as response:
+                assert response.status==200
+                assert urllib.parse.urlsplit(response.url).netloc=='menu.freshfriesz.com'
+                actual=response.read(5_000_001)
+            normalized,count=beacon.subn(b'',actual) if html else (actual,0)
+            assert actual==expected or (html and count==1 and normalized==expected)
+            print('PASS exact',path or '/',hashlib.sha256(expected).hexdigest(),flush=True)
+        except Exception as exc:
+            failures.append(path or '/')
+            print('Mismatch/unavailable',attempt+1,path or '/',type(exc).__name__,flush=True)
+    if not failures:
+        print('PASS exact published menu HTML and all four local JS assets',flush=True)
+        break
+    if attempt==11:
+        raise AssertionError('Deployment not verified: '+', '.join(failures))
+    time.sleep(20)

@@ -2539,7 +2539,7 @@ var qrcode = function() {
     if(p.length===6&&!window.FFPayment.choices(p[0],'محلي').some(x=>x.code===p[5]))throw Error('invalid payment');
     if(!validMoney(totalOf(p)))throw Error('invalid total');return p;
   }
-  function snapshot(){
+  function snapshot(existingReference=null,createdAt=Date.now()){
     const rows=groupedCartEntries().map(({item,qty,addons,onion})=>{
       return [String(item.fullTitle||item.name)+(item.offer&&Array.isArray(item.items)?' — '+item.items.map(i=>i.qty+' × '+i.name).join('، '):''),qty,Number(item.price),
         addons.map(a=>[String(a.name),Number(a.count),Number(a.price)]),
@@ -2547,8 +2547,8 @@ var qrcode = function() {
     });
     const notes=byId('orderNotes').value.trim();
     if(notes.length>500)throw Error('يرجى اختصار الملاحظات إلى 500 حرف.');
-    const reference=crypto.randomUUID?crypto.randomUUID().slice(0,8).toUpperCase():Array.from(crypto.getRandomValues(new Uint8Array(4)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
-    const p=checked([state.branch,Date.now(),rows,notes,reference,window.FFPayment.current()?.code]);
+    const reference=existingReference??(crypto.randomUUID?crypto.randomUUID().slice(0,8).toUpperCase():Array.from(crypto.getRandomValues(new Uint8Array(4)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase());
+    const p=checked([state.branch,createdAt,rows,notes,reference,window.FFPayment.current()?.code]);
     if(totalOf(p)!==getCartStats().total)throw Error('تعذر مطابقة الإجمالي، راجع السلة.');
     return p;
   }
@@ -2626,7 +2626,9 @@ var qrcode = function() {
       const p=snapshot(),payload=await encode(p);
       const link=location.origin+location.pathname+prefix+payload;
       if(link.length>1850)throw Error('الطلب كبير جداً للكود؛ يرجى تقسيمه إلى طلبين محليين.');
-      if(!isLocal()||state.branch!==p[0]||getCartStats().total!==totalOf(p)||window.FFPayment.current()?.code!==p[5])throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
+      // Compression yields to the event loop: equal totals do not prove equal orders.
+      if(!isLocal()||JSON.stringify(snapshot(p[4],p[1]))!==JSON.stringify(p))throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
+      if(Object.keys(state.cart).some(id=>ffIsOffer(id)&&!ffOffers.get(id)?.branches?.includes(state.branch)))throw Error('العرض غير متاح للفرع المختار؛ راجع السلة');
       render(p,link);
       // Count only a successfully generated customer QR, never cashier decoding.
       window.FFCartLifecycle?.recordOrder('local');
