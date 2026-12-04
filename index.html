@@ -14,8 +14,8 @@
     html.ff360-items-mode [data-ff360-public], html.ff360-items-mode #branchesModal,
     html.ff360-items-mode #socialsModal, html.ff360-items-mode #sec-offers a,
     html.ff360-items-mode #sec-offers [data-open-socials] {display:none!important}
-    html.ff360-items-mode #ff360-transfer {min-height:44px;width:100%;background:#ce1425;color:white;border:0;border-radius:16px;padding:12px;font-weight:800;margin-top:12px}
-    html.ff360-items-mode #ff360-transfer:disabled {opacity:.45;cursor:not-allowed}
+    html.ff360-items-mode #ff360-transfer, html.ff360-items-mode #ff360-quick-transfer {min-height:44px;width:100%;background:#ce1425;color:white;border:0;border-radius:16px;padding:12px;font-weight:800;margin-top:12px}
+    html.ff360-items-mode #ff360-transfer:disabled, html.ff360-items-mode #ff360-quick-transfer:disabled {opacity:.45;cursor:not-allowed}
     html.ff360-items-mode #ff360-bridge-status {font-size:12px;color:#57534e;margin:8px 0}
     html.ff360-items-mode #menuContainer [data-card-id][aria-disabled=true] {opacity:.55;cursor:not-allowed}
   </style>
@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/700.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/800.css">
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.48.1/dist/umd/supabase.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -2371,6 +2372,22 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){ffExpireOffers();if(ffOffers.size||Object.keys(ffPendingOfferQty).length)ffRefresh();}});
     window.addEventListener('pageshow',e=>{if(e.persisted){ffExpireOffers();ffRefresh();}});
 
+    // Public realtime signal contains only a revision number/time, not private source rows.
+    // Re-read the approved RPC and retain the existing cart validation and polling fallback.
+    let ffRevisionGeneration=0,ffRevisionApplied=0,ffRevisionBusy=false;
+    function ffRevisionChanged(){ffRevisionGeneration++;ffSyncedAt=0;void ffApplyRevision();}
+    async function ffApplyRevision(){
+      if(ffRevisionBusy||ffRevisionApplied===ffRevisionGeneration||document.hidden||ffDialogOpen(true)||ffSyncPending)return;
+      const generation=ffRevisionGeneration;ffRevisionBusy=true;
+      try{if(await ffRefresh())ffRevisionApplied=generation;}finally{ffRevisionBusy=false;}
+    }
+    setInterval(()=>{if(ffRevisionApplied!==ffRevisionGeneration)void ffApplyRevision();},1000);
+    try{
+      if(window.supabase?.createClient){
+        const revisionClient=window.supabase.createClient('https://bnlwciukxfpsmdbjhclr.supabase.co',FF_PUBLIC_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+        revisionClient.channel('ff360-public-menu-revision').on('postgres_changes',{event:'UPDATE',schema:'public',table:'ff360_menu_revision'},ffRevisionChanged).subscribe(state=>{if(state==='SUBSCRIBED')ffRevisionChanged();});
+      }
+    }catch(e){/* periodic approved catalog refresh remains active */}
     // FF360: the same product renderer and rules, with a strictly isolated internal draft.
     // This transport never authorizes a sale. The host must verify SKU, prices, rules,
     // branch, session, freshness and parser round-trip before accepting selected lines.
@@ -2387,8 +2404,9 @@
       const cartText=document.querySelector('#jumpToSummaryBtn .text-right');
       if(cartText){cartText.firstElementChild.textContent='عرض الأصناف المختارة';cartText.lastElementChild.textContent='راجع الكميات والإضافات';}
       const status=document.createElement('p');status.id='ff360-bridge-status';status.setAttribute('role','status');status.textContent='عرض الأصناف من المرجع المركزي';
-      const transfer=document.createElement('button');transfer.type='button';transfer.id='ff360-transfer';transfer.textContent='اعتماد الأصناف في مسودة النظام';transfer.disabled=true;transfer.hidden=true;
+      const transfer=document.createElement('button');transfer.type='button';transfer.id='ff360-transfer';transfer.textContent='اعتماد الأصناف وإضافتها للطلب';transfer.disabled=true;transfer.hidden=true;
       summary.lastElementChild.append(status,transfer);
+      const quickTransfer=document.createElement('button');quickTransfer.type='button';quickTransfer.id='ff360-quick-transfer';quickTransfer.hidden=true;quickTransfer.disabled=true;quickTransfer.textContent='اعتماد الأصناف وإضافتها للطلب';quickTransfer.addEventListener('click',()=>transfer.click());summary.before(quickTransfer);
       let ctx=null, sending=false, completed=false, replyTimer=0;
       const validNonce=n=>typeof n==='string'&&/^[0-9a-f]{32}$/i.test(n);
       function setContext(m){
@@ -2401,7 +2419,7 @@
           document.getElementById('resetFilterBtn').addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();state.searchQuery='';document.getElementById('searchInput').value='';renderMenu();},true);
           document.getElementById('categoryTabs').style.display='none';
         }
-        transfer.hidden=m.scope==='view';transfer.disabled=m.scope==='view';
+        transfer.hidden=m.scope==='view';transfer.disabled=m.scope==='view';quickTransfer.hidden=transfer.hidden;quickTransfer.disabled=transfer.disabled;
         status.textContent=m.scope==='view'?'عرض الأصناف الرسمي المتصل': 'اعتماد الأصناف ينقلها إلى المسودة فقط؛ الحفظ من نظام التشغيل';
         ffRenderOfferList();renderTabs();renderMenu();renderOrderSummaryAndBar();
       }
@@ -2409,8 +2427,10 @@
         if(e.origin!==parentOrigin||e.source!==window.parent||window.parent===window)return;
         const m=e.data;if(!m||typeof m!=='object')return;
         if(m.type==='ff360:context')setContext(m);
+        if(m.type==='ff360:request-transfer'&&ctx&&m.nonce===ctx.nonce&&ctx.scope!=='view'&&!sending&&!completed){transfer.click();}
         if(m.type==='ff360:result'&&ctx&&m.nonce===ctx.nonce&&sending){clearTimeout(replyTimer);sending=false;completed=m.ok===true;transfer.disabled=completed||ctx.scope==='view';status.textContent=completed?'تم نقل الأصناف إلى المسودة': 'لم تنقل الأصناف؛ راجع البيانات في النظام';}
       });
+      new MutationObserver(()=>{quickTransfer.disabled=transfer.disabled;quickTransfer.hidden=transfer.hidden;}).observe(transfer,{attributes:true,attributeFilter:['disabled','hidden']});
       transfer.addEventListener('click',async()=>{
         if(!ctx||ctx.scope==='view'||sending||completed||window.parent===window||ffDialogOpen())return;
         const before=JSON.stringify([state.cart,state.itemAddons,state.itemOnion,getCartStats().total]);
