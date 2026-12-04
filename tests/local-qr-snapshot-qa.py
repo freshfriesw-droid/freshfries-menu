@@ -8,6 +8,10 @@ root=Path(__file__).resolve().parents[1]
 source=(root/'order-details.js').read_text(encoding='utf-8')
 start=source.index('var qrcode = function()')
 local=source[start:]
+# Preserve application control flow; capture only the caught synthetic error in this isolated fixture.
+catch_anchor="}catch(e){showToast(e.message&&"
+assert local.count(catch_anchor)==1
+local=local.replace(catch_anchor,"}catch(e){console.error('QR FIXTURE caught:',e.stack||String(e));showToast(e.message&&",1)
 html='''<!doctype html><html lang="ar" dir="rtl"><head></head><body>
 <div id="branchSelector"><button data-branch="فرع اختبار">فرع اختبار</button><button data-branch="فرع آخر">فرع آخر</button></div>
 <div id="orderTypeSelector"><button>محلي</button></div><button id="sendWhatsAppBtn"><span>إرسال</span></button>
@@ -40,7 +44,7 @@ with sync_playwright() as pw:
                 r.abort()
         context.route('**/*',route)
         def setup(url='https://fixture.invalid/'):
-            p=context.new_page();p.on('pageerror',lambda e: print('FIXTURE JS ERROR',str(e),flush=True));p.goto(url);p.add_script_tag(content=fixture);p.add_script_tag(content=local)
+            p=context.new_page();p.on('pageerror',lambda e: print('FIXTURE JS ERROR',str(e),flush=True));p.on('console',lambda m: print(m.text,flush=True) if 'QR FIXTURE caught:' in m.text else None);p.goto(url);p.add_script_tag(content=fixture);p.add_script_tag(content=local)
             assert p.locator('#ffLocalCard').count()==1,'local QR module did not initialize'
             assert p.evaluate("typeof CompressionStream==='function'"),'compression API missing'
             return p
