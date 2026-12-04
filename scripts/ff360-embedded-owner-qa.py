@@ -18,7 +18,7 @@ with sync_playwright() as pw:
   def route(r):
    url=r.request.url
    if url=='https://freshfriesz.com/qa':
-    r.fulfill(content_type='text/html',body='<iframe id="menu" src="https://menu.freshfriesz.com/?ff360=items"></iframe><script>window.messages=[];window.addEventListener("message",e=>{if(e.origin==="https://menu.freshfriesz.com"){messages.push(e.data);if(e.data.type==="ff360:ready"){document.getElementById("menu").contentWindow.postMessage({type:"ff360:context",nonce:"'+nonce+'",scope:"order",branch:"شارع القاهرة"},e.origin)}}})</script><style>iframe{width:100%;height:800px;border:0}</style>')
+    r.fulfill(content_type='text/html; charset=utf-8',body='<meta charset="utf-8"><iframe id="menu" src="https://menu.freshfriesz.com/?ff360=items"></iframe><script>window.messages=[];window.addEventListener("message",e=>{if(e.origin==="https://menu.freshfriesz.com"){messages.push(e.data);if(e.data.type==="ff360:ready"){document.getElementById("menu").contentWindow.postMessage({type:"ff360:context",nonce:"'+nonce+'",scope:"order",branch:"شارع القاهرة"},e.origin)}}})</script><style>iframe{width:100%;height:800px;border:0}</style>')
    elif url.startswith('https://menu.freshfriesz.com/?'):
     r.fulfill(content_type='text/html',body=html)
    elif url.startswith(api):
@@ -36,6 +36,8 @@ with sync_playwright() as pw:
    else:r.fulfill(status=200,body='')
   c.route('**/*',route)
   p.goto('https://freshfriesz.com/qa',wait_until='domcontentloaded')
+  p.wait_for_function("messages.some(m=>m.type==='ff360:ready')",timeout=15000)
+  p.evaluate("""()=>document.getElementById('menu').contentWindow.postMessage({type:'ff360:context',nonce:'0123456789abcdef0123456789abcdef',scope:'order',branch:'شارع القاهرة'},'https://menu.freshfriesz.com')""")
   fr=p.frame_locator('#menu')
   try:fr.locator('#ff360-transfer').wait_for(state='visible',timeout=15000)
   except Exception:
