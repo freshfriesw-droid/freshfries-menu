@@ -14,6 +14,7 @@ with sync_playwright() as pw:
  for w in (390,1280):
   c=browser.new_context(viewport={'width':w,'height':850})
   p=c.new_page()
+  errors=[];p.on('pageerror',lambda e:errors.append(str(e)[:300]))
   def route(r):
    url=r.request.url
    if url=='https://freshfriesz.com/qa':
@@ -36,7 +37,9 @@ with sync_playwright() as pw:
   c.route('**/*',route)
   p.goto('https://freshfriesz.com/qa',wait_until='domcontentloaded')
   fr=p.frame_locator('#menu')
-  fr.locator('#ff360-transfer').wait_for(state='visible',timeout=20000)
+  try:fr.locator('#ff360-transfer').wait_for(state='visible',timeout=15000)
+  except Exception:
+   print('DIAGNOSTIC',w,'page errors',errors,'frames',len(p.frames),'messages',p.evaluate('messages.map(x=>x.type)'),'button',fr.locator('#ff360-transfer').count(),flush=True);raise
   assert fr.locator('#ff360-quick-transfer').is_visible() and fr.locator('#ff360-transfer').is_enabled()
   frame=p.frames[1]
   # Seed a valid plain item through the actual menu's state and renderer; use no public counters or write APIs.
