@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/700.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@5.1.0/800.css">
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.48.1/dist/umd/supabase.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -2371,6 +2372,22 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){ffExpireOffers();if(ffOffers.size||Object.keys(ffPendingOfferQty).length)ffRefresh();}});
     window.addEventListener('pageshow',e=>{if(e.persisted){ffExpireOffers();ffRefresh();}});
 
+    // Public realtime signal contains only a revision number/time, not private source rows.
+    // Re-read the approved RPC and retain the existing cart validation and polling fallback.
+    let ffRevisionGeneration=0,ffRevisionApplied=0,ffRevisionBusy=false;
+    function ffRevisionChanged(){ffRevisionGeneration++;ffSyncedAt=0;void ffApplyRevision();}
+    async function ffApplyRevision(){
+      if(ffRevisionBusy||ffRevisionApplied===ffRevisionGeneration||document.hidden||ffDialogOpen(true)||ffSyncPending)return;
+      const generation=ffRevisionGeneration;ffRevisionBusy=true;
+      try{if(await ffRefresh())ffRevisionApplied=generation;}finally{ffRevisionBusy=false;}
+    }
+    setInterval(()=>{if(ffRevisionApplied!==ffRevisionGeneration)void ffApplyRevision();},1000);
+    try{
+      if(window.supabase?.createClient){
+        const revisionClient=window.supabase.createClient('https://bnlwciukxfpsmdbjhclr.supabase.co',FF_PUBLIC_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+        revisionClient.channel('ff360-public-menu-revision').on('postgres_changes',{event:'UPDATE',schema:'public',table:'ff360_menu_revision'},ffRevisionChanged).subscribe(state=>{if(state==='SUBSCRIBED')ffRevisionChanged();});
+      }
+    }catch(e){/* periodic approved catalog refresh remains active */}
     // FF360: the same product renderer and rules, with a strictly isolated internal draft.
     // This transport never authorizes a sale. The host must verify SKU, prices, rules,
     // branch, session, freshness and parser round-trip before accepting selected lines.
