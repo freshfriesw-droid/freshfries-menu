@@ -19,3 +19,12 @@ jobs:
         run: |
           node --check order-details.js
           python tests/local-qr-snapshot-qa.py
+  public-parity:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare hosted release to exact checked-out source
+        run: python tests/public-parity.py
