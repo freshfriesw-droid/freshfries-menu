@@ -14,8 +14,8 @@
     html.ff360-items-mode [data-ff360-public], html.ff360-items-mode #branchesModal,
     html.ff360-items-mode #socialsModal, html.ff360-items-mode #sec-offers a,
     html.ff360-items-mode #sec-offers [data-open-socials] {display:none!important}
-    html.ff360-items-mode #ff360-transfer {min-height:44px;width:100%;background:#ce1425;color:white;border:0;border-radius:16px;padding:12px;font-weight:800;margin-top:12px}
-    html.ff360-items-mode #ff360-transfer:disabled {opacity:.45;cursor:not-allowed}
+    html.ff360-items-mode #ff360-transfer, html.ff360-items-mode #ff360-quick-transfer {min-height:44px;width:100%;background:#ce1425;color:white;border:0;border-radius:16px;padding:12px;font-weight:800;margin-top:12px}
+    html.ff360-items-mode #ff360-transfer:disabled, html.ff360-items-mode #ff360-quick-transfer:disabled {opacity:.45;cursor:not-allowed}
     html.ff360-items-mode #ff360-bridge-status {font-size:12px;color:#57534e;margin:8px 0}
     html.ff360-items-mode #menuContainer [data-card-id][aria-disabled=true] {opacity:.55;cursor:not-allowed}
   </style>
@@ -2387,8 +2387,9 @@
       const cartText=document.querySelector('#jumpToSummaryBtn .text-right');
       if(cartText){cartText.firstElementChild.textContent='عرض الأصناف المختارة';cartText.lastElementChild.textContent='راجع الكميات والإضافات';}
       const status=document.createElement('p');status.id='ff360-bridge-status';status.setAttribute('role','status');status.textContent='عرض الأصناف من المرجع المركزي';
-      const transfer=document.createElement('button');transfer.type='button';transfer.id='ff360-transfer';transfer.textContent='اعتماد الأصناف في مسودة النظام';transfer.disabled=true;transfer.hidden=true;
+      const transfer=document.createElement('button');transfer.type='button';transfer.id='ff360-transfer';transfer.textContent='اعتماد الأصناف وإضافتها للطلب';transfer.disabled=true;transfer.hidden=true;
       summary.lastElementChild.append(status,transfer);
+      const quickTransfer=document.createElement('button');quickTransfer.type='button';quickTransfer.id='ff360-quick-transfer';quickTransfer.hidden=true;quickTransfer.disabled=true;quickTransfer.textContent='اعتماد الأصناف وإضافتها للطلب';quickTransfer.addEventListener('click',()=>transfer.click());summary.before(quickTransfer);
       let ctx=null, sending=false, completed=false, replyTimer=0;
       const validNonce=n=>typeof n==='string'&&/^[0-9a-f]{32}$/i.test(n);
       function setContext(m){
@@ -2401,7 +2402,7 @@
           document.getElementById('resetFilterBtn').addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();state.searchQuery='';document.getElementById('searchInput').value='';renderMenu();},true);
           document.getElementById('categoryTabs').style.display='none';
         }
-        transfer.hidden=m.scope==='view';transfer.disabled=m.scope==='view';
+        transfer.hidden=m.scope==='view';transfer.disabled=m.scope==='view';quickTransfer.hidden=transfer.hidden;quickTransfer.disabled=transfer.disabled;
         status.textContent=m.scope==='view'?'عرض الأصناف الرسمي المتصل': 'اعتماد الأصناف ينقلها إلى المسودة فقط؛ الحفظ من نظام التشغيل';
         ffRenderOfferList();renderTabs();renderMenu();renderOrderSummaryAndBar();
       }
@@ -2409,8 +2410,10 @@
         if(e.origin!==parentOrigin||e.source!==window.parent||window.parent===window)return;
         const m=e.data;if(!m||typeof m!=='object')return;
         if(m.type==='ff360:context')setContext(m);
+        if(m.type==='ff360:request-transfer'&&ctx&&m.nonce===ctx.nonce&&ctx.scope!=='view'&&!sending&&!completed){transfer.click();}
         if(m.type==='ff360:result'&&ctx&&m.nonce===ctx.nonce&&sending){clearTimeout(replyTimer);sending=false;completed=m.ok===true;transfer.disabled=completed||ctx.scope==='view';status.textContent=completed?'تم نقل الأصناف إلى المسودة': 'لم تنقل الأصناف؛ راجع البيانات في النظام';}
       });
+      new MutationObserver(()=>{quickTransfer.disabled=transfer.disabled;quickTransfer.hidden=transfer.hidden;}).observe(transfer,{attributes:true,attributeFilter:['disabled','hidden']});
       transfer.addEventListener('click',async()=>{
         if(!ctx||ctx.scope==='view'||sending||completed||window.parent===window||ffDialogOpen())return;
         const before=JSON.stringify([state.cart,state.itemAddons,state.itemOnion,getCartStats().total]);
