@@ -1,0 +1,80 @@
+"""Offline Chromium fixture; exact production local-QR module and bundled encoder.
+Never call real menu, order, or counter endpoints. No user data or network writes."""
+import os, shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+root=Path(__file__).resolve().parents[1]
+source=(root/'order-details.js').read_text(encoding='utf-8')
+start=source.index('var qrcode = function()')
+local=source[start:]
+html='''<!doctype html><html lang="ar" dir="rtl"><head></head><body>
+<div id="branchSelector"><button data-branch="فرع اختبار">فرع اختبار</button><button data-branch="فرع آخر">فرع آخر</button></div>
+<div id="orderTypeSelector"><button>محلي</button></div><button id="sendWhatsAppBtn"><span>إرسال</span></button>
+<button id="copyOrderBtn">نسخ</button><button id="shareOrderBtn">مشاركة</button>
+<textarea id="orderNotes"></textarea></body></html>'''
+fixture="""window.state={branch:'فرع اختبار',orderType:'محلي',cart:{m1:1}};
+window.fixtureRows=[{item:{name:'صنف اختبار',price:1000},qty:1,addons:[],onion:'بصل عادي'}];
+window.groupedCartEntries=()=>fixtureRows;
+window.getCartStats=()=>({count:fixtureRows.reduce((n,r)=>n+r.qty,0),total:fixtureRows.reduce((n,r)=>n+r.qty*r.item.price+r.addons.reduce((s,a)=>s+a.count*a.price,0),0)});
+window.paymentCode='cash';
+window.FFPayment={current:()=>({code:paymentCode}),choices:()=>[{code:'cash',label:'نقدي',rows:[]},{code:'wallet',label:'محفظة',rows:[]}]};
+window.FFOrderDetails={openIfMissing:()=>false};
+window.validateBeforeAction=()=>true;
+window.ffOffers=new Map();window.ffIsOffer=id=>id.startsWith('offer');
+window.ffDialogOpen=()=>false;window.ffSyncedAt=Date.now();window.ffSyncPending=false;window.ffRefresh=()=>{};
+window.metricCalls=[];window.FFCartLifecycle={recordOrder:channel=>metricCalls.push(channel)};
+window.toasts=[];window.showToast=s=>toasts.push(s);window.copyText=s=>{window.copiedLink=s};
+window.nativeCompression=window.CompressionStream;
+window.delayCompression=()=>{window.CompressionStream=function(){return new TransformStream({async transform(chunk,controller){await new Promise(resolve=>window.releaseCompression=resolve);controller.enqueue(chunk)}})}};
+"""
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    for width in (390,1280):
+        context=browser.new_context(viewport={'width':width,'height':850})
+        def route(r):
+            if r.request.url.split('#')[0]=='https://fixture.invalid/':
+                r.fulfill(status=200,content_type='text/html',body=html)
+            else:
+                r.abort()
+        context.route('**/*',route)
+        def setup(url='https://fixture.invalid/'):
+            p=context.new_page();p.goto(url);p.add_script_tag(content=fixture);p.add_script_tag(content=local);return p
+        for label,mutation in [
+            ('same total replacement',"fixtureRows[0].item.name='صنف آخر'"),
+            ('notes',"document.getElementById('orderNotes').value='ملاحظة مختلفة'"),
+            ('onion',"fixtureRows[0].onion='بصل مكرمل'"),
+            ('addon identity with unchanged total',"fixtureRows[0].addons[0].name='إضافة مختلفة'"),
+            ('branch',"state.branch='فرع آخر'"),
+            ('payment',"paymentCode='wallet'"),
+            ('order channel',"state.orderType='توصيل'")
+        ]:
+            p=setup()
+            if label=='addon identity with unchanged total':
+                p.evaluate("fixtureRows[0].addons=[{name:'إضافة اختبار',count:1,price:100}]")
+            p.evaluate('delayCompression()')
+            p.locator('#sendWhatsAppBtn').click()
+            p.wait_for_function("typeof releaseCompression==='function'")
+            p.evaluate("() => {"+mutation+";releaseCompression()}")
+            p.wait_for_function("!document.getElementById('sendWhatsAppBtn').disabled")
+            assert p.locator('#ffLocalCard').is_hidden(),label
+            assert p.evaluate('metricCalls.length')==0,label
+            assert 'تغيرت بيانات الطلب' in p.evaluate('toasts.at(-1)'),label
+            print(f'PASS {width} changed {label}: no QR and no count',flush=True)
+            p.close()
+        p=setup()
+        p.locator('#sendWhatsAppBtn').click()
+        p.locator('#ffLocalCard canvas').wait_for(state='visible')
+        assert p.evaluate('metricCalls')==['local']
+        assert p.locator('#ffLocalCard').get_by_text('صنف اختبار',exact=False).count()==1
+        p.locator('#ffLocalCard button').filter(has_text='نسخ رابط البطاقة').click()
+        link=p.evaluate('copiedLink')
+        assert link.startswith('https://fixture.invalid/#ff-local-v1=')
+        q=setup(link)
+        q.locator('#ffLocalCard').get_by_text('بطاقة طلب محلي | فريش فرايز').wait_for()
+        assert q.evaluate('metricCalls')==[]
+        assert q.locator('#ffLocalCard').get_by_text('صنف اختبار',exact=False).count()==1
+        print(f'PASS {width} successful QR counted once; cashier decode never counts',flush=True)
+        context.close()
+    browser.close()
