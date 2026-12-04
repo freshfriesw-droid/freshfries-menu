@@ -9,8 +9,8 @@
     <div id="ffCounterPanel" class="hidden mt-4 pt-3 border-t border-stone-200">
     <div class="grid grid-cols-2 gap-3 divide-x divide-x-reverse divide-stone-200">
       <div><div class="text-xs font-bold text-stone-500">مرات فتح المنيو</div><div id="ffVisitCount" class="text-2xl font-extrabold text-brand-red tabular-nums">—</div></div>
-      <div><div class="text-xs font-bold text-stone-500">الطلبات المعتمدة</div><div id="ffConfirmedCount" class="text-2xl font-extrabold text-brand-red tabular-nums">—</div></div>
-    </div><p class="mt-2 text-[10px] text-stone-500">إحصائيات تراكمية منذ تفعيل العداد · يحتسب الطلب عند الضغط على الإرسال بعد استكمال البيانات، وليس تأكيد وصول الرسالة</p>
+      <div><div class="text-xs font-bold text-stone-500">الطلبات المنفذة</div><div id="ffConfirmedCount" class="text-2xl font-extrabold text-brand-red tabular-nums">—</div></div>
+    </div><p class="mt-2 text-[10px] text-stone-500">إحصائيات تراكمية · يحتسب التوصيل والحجز عند الإرسال والمحلي عند توليد الكود بنجاح؛ لا يعني ذلك تأكيد الاستلام أو الدفع</p>
     </div>
   </section>`);
   const queueKey='ff_menu_metrics_pending_v1', sessionKey='ff_menu_visit_id_v1';

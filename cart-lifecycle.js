@@ -13,7 +13,7 @@
   controls.insertAdjacentHTML('beforeend', `
     <div id="ffPendingOrder" class="hidden rounded-2xl border border-amber-200 bg-amber-50 p-3 text-center space-y-2" role="status">
       <p class="text-sm font-extrabold text-stone-800">هل تريد بدء طلب جديد؟</p>
-      <p class="text-xs text-stone-600">تم اعتماد الطلب في العداد عند الضغط على الإرسال. يمكنك الاحتفاظ بالسلة.</p>
+      <p class="text-xs text-stone-600">تم اعتماد الطلب في العداد. يمكنك الاحتفاظ بالسلة.</p>
       <button id="ffReviewSentBtn" type="button" class="w-full rounded-xl bg-brand-red text-white px-3 py-2.5 text-sm font-extrabold">بدء طلب جديد</button>
     </div>
     <button id="ffClearBottomBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-200 bg-white text-brand-red text-sm font-extrabold hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed">
@@ -53,7 +53,7 @@
     mode = kind;
     confirmationSignature = signature();
     byId('ffCartConfirmTitle').textContent = kind === 'sent' ? 'هل تريد بدء طلب جديد؟' : 'هل تريد إفراغ السلة بالكامل؟';
-    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'تم احتساب الطلب عند الضغط على الإرسال. يمكنك إفراغ السلة لبدء طلب جديد أو الاحتفاظ بها لإعادة الإرسال.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
+    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'تم احتساب الطلب. يمكنك إفراغ السلة لبدء طلب جديد أو الاحتفاظ بها لإعادة الإرسال أو عرض الكود.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
     byId('ffCartConfirmYes').textContent = kind === 'sent' ? 'نعم، بدء طلب جديد' : 'نعم، إفراغ السلة';
     openModal('ffCartConfirm');
   }
@@ -81,13 +81,13 @@
     }
     hidePrompt(); sync();
   }
-  function beforeWhatsApp() {
+  function recordOrder(channel = 'whatsapp') {
     if (!getCartStats().count) return;
     const sig = signature();
     const metricId = pending?.signature === sig && pending.metricId ? pending.metricId : window.FFMenuMetrics?.newOrderId();
-    pending = {signature: sig, created: Date.now(), metricId, dismissed: false};
+    pending = {signature: sig, created: Date.now(), metricId, dismissed: channel === 'local'};
     try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (_) {}
-    // Count immediately after validation, before opening WhatsApp.
+    // WhatsApp: after validation. Local: after successful QR rendering.
     if (metricId) window.FFMenuMetrics?.confirmOrder(metricId);
     sync();
   }
@@ -115,7 +115,7 @@
   document.addEventListener('visibilitychange', onReturn);
   window.addEventListener('focus', onReturn);
   window.addEventListener('pageshow', onReturn);
-  window.FFCartLifecycle = {sync, beforeWhatsApp, requestClear: () => prompt('clear')};
+  window.FFCartLifecycle = {sync, recordOrder, beforeWhatsApp: () => recordOrder('whatsapp'), requestClear: () => prompt('clear')};
   sync();
   if (window.lucide) window.lucide.createIcons();
   if (pending) setTimeout(onReturn, 0);

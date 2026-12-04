@@ -2628,6 +2628,8 @@ var qrcode = function() {
       if(link.length>1850)throw Error('الطلب كبير جداً للكود؛ يرجى تقسيمه إلى طلبين محليين.');
       if(!isLocal()||state.branch!==p[0]||getCartStats().total!==totalOf(p)||window.FFPayment.current()?.code!==p[5])throw Error('تغيرت بيانات الطلب؛ أعد توليد الكود.');
       render(p,link);
+      // Count only a successfully generated customer QR, never cashier decoding.
+      window.FFCartLifecycle?.recordOrder('local');
     }catch(e){showToast(e.message&&/[\u0600-\u06ff]/.test(e.message)?e.message:'تعذر توليد الكود؛ راجع السلة وحاول مجدداً.');}
     finally{busy=false;send.disabled=false;}
   }
