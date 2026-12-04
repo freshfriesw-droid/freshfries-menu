@@ -26,7 +26,7 @@ window.ffDialogOpen=()=>false;window.ffSyncedAt=Date.now();window.ffSyncPending=
 window.metricCalls=[];window.FFCartLifecycle={recordOrder:channel=>metricCalls.push(channel)};
 window.toasts=[];window.showToast=s=>toasts.push(s);window.copyText=s=>{window.copiedLink=s};
 window.nativeCompression=window.CompressionStream;
-window.delayCompression=()=>{window.CompressionStream=function(){return new TransformStream({async transform(chunk,controller){await new Promise(resolve=>window.releaseCompression=resolve);controller.enqueue(chunk)}})}};
+window.delayCompression=()=>{const original=Response.prototype.arrayBuffer;Response.prototype.arrayBuffer=async function(){const bytes=await original.call(this);await new Promise(resolve=>window.releaseCompression=resolve);return bytes;}};
 """
 with sync_playwright() as pw:
     chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
@@ -40,7 +40,10 @@ with sync_playwright() as pw:
                 r.abort()
         context.route('**/*',route)
         def setup(url='https://fixture.invalid/'):
-            p=context.new_page();p.goto(url);p.add_script_tag(content=fixture);p.add_script_tag(content=local);return p
+            p=context.new_page();p.on('pageerror',lambda e: print('FIXTURE JS ERROR',str(e),flush=True));p.goto(url);p.add_script_tag(content=fixture);p.add_script_tag(content=local)
+            assert p.locator('#ffLocalCard').count()==1,'local QR module did not initialize'
+            assert p.evaluate("typeof CompressionStream==='function'"),'compression API missing'
+            return p
         for label,mutation in [
             ('same total replacement',"fixtureRows[0].item.name='صنف آخر'"),
             ('notes',"document.getElementById('orderNotes').value='ملاحظة مختلفة'"),
@@ -55,7 +58,11 @@ with sync_playwright() as pw:
                 p.evaluate("fixtureRows[0].addons=[{name:'إضافة اختبار',count:1,price:100}]")
             p.evaluate('delayCompression()')
             p.locator('#sendWhatsAppBtn').click()
-            p.wait_for_function("typeof releaseCompression==='function'")
+            try:
+                p.wait_for_function("typeof window.releaseCompression==='function'",timeout=8000)
+            except Exception:
+                print('FIXTURE STATE',label,p.evaluate("({toasts,metricCalls,disabled:document.getElementById('sendWhatsAppBtn').disabled,local:document.body.dataset.ffLocal,cart:getCartStats()})"),flush=True)
+                raise
             p.evaluate("() => {"+mutation+";releaseCompression()}")
             p.wait_for_function("!document.getElementById('sendWhatsAppBtn').disabled")
             assert p.locator('#ffLocalCard').is_hidden(),label
