@@ -12,9 +12,9 @@
   const controls = byId('sendWhatsAppBtn').parentElement;
   controls.insertAdjacentHTML('beforeend', `
     <div id="ffPendingOrder" class="hidden rounded-2xl border border-amber-200 bg-amber-50 p-3 text-center space-y-2" role="status">
-      <p class="text-sm font-extrabold text-stone-800">هل أرسلت الطلب بنجاح؟</p>
-      <p class="text-xs text-stone-600">السلة محفوظة إلى أن تؤكد الإرسال.</p>
-      <button id="ffReviewSentBtn" type="button" class="w-full rounded-xl bg-brand-red text-white px-3 py-2.5 text-sm font-extrabold">تأكيد حالة الإرسال</button>
+      <p class="text-sm font-extrabold text-stone-800">هل تريد بدء طلب جديد؟</p>
+      <p class="text-xs text-stone-600">تم اعتماد الطلب في العداد عند الضغط على الإرسال. يمكنك الاحتفاظ بالسلة.</p>
+      <button id="ffReviewSentBtn" type="button" class="w-full rounded-xl bg-brand-red text-white px-3 py-2.5 text-sm font-extrabold">بدء طلب جديد</button>
     </div>
     <button id="ffClearBottomBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-200 bg-white text-brand-red text-sm font-extrabold hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed">
       <i data-lucide="trash-2" class="w-4 h-4"></i><span>إفراغ السلة</span>
@@ -52,8 +52,8 @@
     if (mode || ffDialogOpen()) return;
     mode = kind;
     confirmationSignature = signature();
-    byId('ffCartConfirmTitle').textContent = kind === 'sent' ? 'هل أرسلت الطلب بنجاح؟' : 'هل تريد إفراغ السلة بالكامل؟';
-    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'أكد الإرسال فقط إذا أرسلت الرسالة فعلياً في واتساب. يمكنك الاحتفاظ بالسلة للتعديل أو إعادة الإرسال.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
+    byId('ffCartConfirmTitle').textContent = kind === 'sent' ? 'هل تريد بدء طلب جديد؟' : 'هل تريد إفراغ السلة بالكامل؟';
+    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'تم احتساب الطلب عند الضغط على الإرسال. يمكنك إفراغ السلة لبدء طلب جديد أو الاحتفاظ بها لإعادة الإرسال.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
     byId('ffCartConfirmYes').textContent = kind === 'sent' ? 'نعم، بدء طلب جديد' : 'نعم، إفراغ السلة';
     openModal('ffCartConfirm');
   }
@@ -63,7 +63,6 @@
     if (confirmationSignature !== signature() || (sent && (!pending || pending.signature !== signature()))) {
       hidePrompt(); forgetPending(); sync(); showToast('تغيرت السلة؛ راجع طلبك قبل الإفراغ'); return;
     }
-    if (sent && pending?.metricId) window.FFMenuMetrics?.confirmOrder(pending.metricId);
     hidePrompt(); forgetPending();
     window.FFOfferLifecycle?.clearPending();
     Object.keys(state.cart).forEach(removeLine);
@@ -76,22 +75,27 @@
     showToast(sent ? 'تم إفراغ السلة، يمكنك بدء طلب جديد' : 'تم إفراغ السلة');
   }
   function keep() {
-    if (mode === 'sent') forgetPending();
+    if (mode === 'sent' && pending) {
+      pending.dismissed = true;
+      try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (_) {}
+    }
     hidePrompt(); sync();
   }
   function beforeWhatsApp() {
     if (!getCartStats().count) return;
     const sig = signature();
     const metricId = pending?.signature === sig && pending.metricId ? pending.metricId : window.FFMenuMetrics?.newOrderId();
-    pending = {signature: sig, created: Date.now(), metricId};
+    pending = {signature: sig, created: Date.now(), metricId, dismissed: false};
     try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (_) {}
+    // Count immediately after validation, before opening WhatsApp.
+    if (metricId) window.FFMenuMetrics?.confirmOrder(metricId);
     sync();
   }
   function onReturn() {
     if (document.hidden || !pending) return;
-    // Focus/visibility may fire while WhatsApp is opening; never infer actual delivery.
+    // Return is only for optional cart clearing; it does not change the counter.
     sync();
-    if (pending) prompt('sent');
+    if (pending && !pending.dismissed) prompt('sent');
   }
   function cancelOnEdit() {
     if (!pending) return;
