@@ -39,7 +39,7 @@ with sync_playwright() as pw:
         context=browser.new_context(viewport={'width':width,'height':850})
         def route(r):
             if r.request.url.split('#')[0]=='https://fixture.invalid/':
-                r.fulfill(status=200,content_type='text/html',body=html)
+                r.fulfill(status=200,content_type='text/html; charset=utf-8',body=html)
             else:
                 r.abort()
         context.route('**/*',route)
