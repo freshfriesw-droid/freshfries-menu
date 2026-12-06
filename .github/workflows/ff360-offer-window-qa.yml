@@ -1,0 +1,16 @@
+name: FF360 approved offer branch windows QA
+on:
+  pull_request:
+    paths: ['index.html','supabase/ff360-offer-branch-windows.sql','qa/ff360-d137-window-fixture.json','scripts/ff360-offer-window-qa.*','.github/workflows/ff360-offer-window-qa.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact client lifecycle against synthetic data
+        run: node scripts/ff360-offer-window-qa.mjs
+      - name: Verify exact SQL schedule contract in isolated PostgreSQL
+        run: python3 scripts/ff360-offer-window-qa.py
