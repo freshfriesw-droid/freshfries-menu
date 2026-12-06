@@ -7,7 +7,7 @@ CREATE FUNCTION kh.ff360_offer_active_windows(p jsonb,p_now timestamptz) RETURNS
 LANGUAGE plpgsql STABLE SET search_path TO 'pg_catalog' AS $function$
 DECLARE starts timestamptz; ends timestamptz; branch text; w jsonb; windows jsonb; active jsonb:='{}'; active_branches jsonb:='[]'; first_close timestamptz; ws timestamptz; we timestamptz; prior_end timestamptz; n int;
 BEGIN
- IF p IS NULL OR p_now IS NULL OR jsonb_typeof(p->'branches') IS DISTINCT FROM 'array' OR jsonb_array_length(p->'branches') NOT BETWEEN 1 AND 3 OR NOT pg_input_is_valid(p->>'startsAt','timestamp with time zone') OR NOT pg_input_is_valid(p->>'endsAt','timestamp with time zone') THEN RETURN NULL;END IF;
+ IF p IS NULL OR p_now IS NULL OR jsonb_typeof(p->'branches') IS DISTINCT FROM 'array' OR jsonb_array_length(p->'branches') NOT BETWEEN 1 AND 3 OR pg_input_is_valid(p->>'startsAt','timestamp with time zone') IS DISTINCT FROM true OR pg_input_is_valid(p->>'endsAt','timestamp with time zone') IS DISTINCT FROM true THEN RETURN NULL;END IF;
  starts:=(p->>'startsAt')::timestamptz; ends:=(p->>'endsAt')::timestamptz;
  IF NOT isfinite(starts) OR NOT isfinite(ends) OR starts>=ends OR p_now<starts OR p_now>=ends THEN RETURN NULL; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(p->'branches') v WHERE jsonb_typeof(v)<>'string' OR v#>>'{}' NOT IN ('شارع القاهرة','سام مول','شارع الخمسين')) OR (SELECT count(DISTINCT v) FROM jsonb_array_elements(p->'branches') v)<>jsonb_array_length(p->'branches') THEN RETURN NULL;END IF;
@@ -25,7 +25,7 @@ BEGIN
   IF jsonb_array_length(windows->branch) NOT BETWEEN 1 AND 366 THEN RETURN NULL;END IF;
   prior_end:=NULL;
   FOR w IN SELECT value FROM jsonb_array_elements(windows->branch) LOOP
-   IF jsonb_typeof(w) IS DISTINCT FROM 'object' OR NOT (w ? 'startsAt' AND w ? 'endsAt') OR NOT pg_input_is_valid(w->>'startsAt','timestamp with time zone') OR NOT pg_input_is_valid(w->>'endsAt','timestamp with time zone') THEN RETURN NULL; END IF;
+   IF jsonb_typeof(w) IS DISTINCT FROM 'object' OR NOT (w ? 'startsAt' AND w ? 'endsAt') OR pg_input_is_valid(w->>'startsAt','timestamp with time zone') IS DISTINCT FROM true OR pg_input_is_valid(w->>'endsAt','timestamp with time zone') IS DISTINCT FROM true THEN RETURN NULL; END IF;
    ws:=(w->>'startsAt')::timestamptz;we:=(w->>'endsAt')::timestamptz;
    IF NOT isfinite(ws) OR NOT isfinite(we) OR ws<starts OR we>ends OR ws>=we OR (prior_end IS NOT NULL AND ws<prior_end) THEN RETURN NULL;END IF;
    prior_end:=we;
@@ -36,7 +36,7 @@ BEGIN
    END IF;
   END LOOP;
   IF p ? 'branchEndsAt' THEN
-   IF jsonb_typeof(p->'branchEndsAt') IS DISTINCT FROM 'object' OR NOT pg_input_is_valid(p->'branchEndsAt'->>branch,'timestamp with time zone') OR prior_end IS DISTINCT FROM (p->'branchEndsAt'->>branch)::timestamptz THEN RETURN NULL; END IF;
+   IF jsonb_typeof(p->'branchEndsAt') IS DISTINCT FROM 'object' OR pg_input_is_valid(p->'branchEndsAt'->>branch,'timestamp with time zone') IS DISTINCT FROM true OR prior_end IS DISTINCT FROM (p->'branchEndsAt'->>branch)::timestamptz THEN RETURN NULL; END IF;
   END IF;
  END LOOP;
  IF jsonb_array_length(active_branches)=0 THEN RETURN NULL; END IF;
