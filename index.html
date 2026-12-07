@@ -2228,62 +2228,100 @@
     // Approved timed offers: no local clock or cached offer price is trusted.
     const ffOffers = new Map();
     let ffOfferServerTime = NaN, ffOfferRequestStart = 0, ffOfferReviewRequired = false;
+    let ffOfferVisibleSignature='';
     const ffOfferTime = () => ffOfferServerTime + Math.max(0,performance.now()-ffOfferRequestStart);
-    const ffOfferActive = (o,now=ffOfferTime()) => Number.isFinite(now) && Date.parse(o.startsAt)<=now && now<Date.parse(o.endsAt);
-    const ffOfferAllowed = id => {const o=ffOffers.get(id);return Boolean(o && ffOfferActive(o) && (state.branch ? o.branches.includes(state.branch) : o.branches.some(b=>Object.keys(state.cart).every(k=>!ffIsOffer(k)||ffOffers.get(k)?.branches.includes(b)))));};
+    const ffOfferBranches=['شارع القاهرة','سام مول','شارع الخمسين'];
+    const ffOfferGlobalActive=(o,now)=>Number.isFinite(now)&&Date.parse(o.startsAt)<=now&&now<Date.parse(o.endsAt);
+    function ffOfferActiveBranches(o,now=ffOfferTime()){
+      if(!o||!Number.isFinite(now))return [];
+      if(!Object.hasOwn(o,'branchWindows'))return ffOfferGlobalActive(o,now)?o.branches:[];
+      if(!o.branchWindows||typeof o.branchWindows!=='object'||Array.isArray(o.branchWindows))return [];
+      return o.branches.filter(b=>{const w=o.branchWindows[b];return w&&Date.parse(w.startsAt)<=now&&now<Date.parse(w.endsAt);});
+    }
+    const ffOfferActive=(o,now=ffOfferTime())=>ffOfferActiveBranches(o,now).length>0;
+    const ffOfferCompatible=(ids,branch=state.branch,now=ffOfferTime())=>(branch?[branch]:ffOfferBranches).some(b=>ids.every(id=>ffOfferActiveBranches(ffOffers.get(id),now).includes(b)));
+    const ffOfferCartIds=()=>Object.keys(state.cart).filter(ffIsOffer);
+    const ffOfferAllowed=id=>ffOffers.has(id)&&ffOfferCompatible([...new Set([...ffOfferCartIds(),id])]);
     function ffValidateOffers(data) {
-      if(!Number.isFinite(Date.parse(data.serverNow)) || !Array.isArray(data.offers) || data.offers.length>100)throw Error('offer clock');
-      const seen = new Set();
+      const now=Date.parse(data.serverNow);
+      if(!Number.isFinite(now)||!Array.isArray(data.offers)||data.offers.length>100)throw Error('offer clock');
+      const seen=new Set();
       for(const o of data.offers){
-        if(!o || !ffIsOffer(o.id) || o.id!=='ofr_'+o.sku || seen.has(o.id) ||
+        if(!o||!ffIsOffer(o.id)||o.id!=='ofr_'+o.sku||seen.has(o.id)||
            !ffSafeText(o.name)||!o.name||!ffSafeText(o.desc)||!Number.isSafeInteger(o.price)||o.price<1||
            !Number.isFinite(Date.parse(o.startsAt))||!Number.isFinite(Date.parse(o.endsAt))||Date.parse(o.startsAt)>=Date.parse(o.endsAt)||
-           !Array.isArray(o.branches)||!o.branches.length||!o.branches.every(b=>['شارع القاهرة','سام مول','شارع الخمسين'].includes(b))||
+           !Array.isArray(o.branches)||!o.branches.length||new Set(o.branches).size!==o.branches.length||!o.branches.every(b=>ffOfferBranches.includes(b))||
            !Array.isArray(o.items)||!o.items.length||o.items.length>50||!o.items.every(i=>i&&ffSafeText(i.name)&&i.name&&Number.isSafeInteger(i.qty)&&i.qty>0&&i.qty<=999)||
            (o.imagePath!=null&&!/^offers\/[a-z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(o.imagePath))||
            (o.photoFallback!=null&&!ffBaseIds.includes(o.photoFallback)))throw Error('invalid offer');
+        if(Object.hasOwn(o,'branchWindows')){
+          const w=o.branchWindows,globalEnd=Date.parse(o.offerEndsAt);
+          if(!w||typeof w!=='object'||Array.isArray(w)||Object.keys(w).length!==o.branches.length||!Number.isFinite(globalEnd)||globalEnd<Date.parse(o.endsAt))throw Error('invalid offer windows');
+          for(const branch of o.branches){
+            const x=w[branch],start=Date.parse(x?.startsAt),end=Date.parse(x?.endsAt);
+            if(!x||Object.keys(x).length!==2||!Number.isFinite(start)||!Number.isFinite(end)||start<Date.parse(o.startsAt)||end>globalEnd||start>now||end<=now||start>=end)throw Error('invalid offer branch window');
+          }
+          // Existing clients receive the earliest closing boundary and active branches only.
+          if(Math.min(...o.branches.map(b=>Date.parse(w[b].endsAt)))!==Date.parse(o.endsAt))throw Error('invalid legacy boundary');
+        }
         seen.add(o.id);
       }
     }
-    function ffOfferCard(o) {
-      const ending = new Intl.DateTimeFormat('ar-YE',{timeZone:'Asia/Aden',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}).format(new Date(o.endsAt));
-      const branchLabel = o.branches.length===1 ? 'حصري • فرع '+o.branches[0] : 'عرض مؤقت';
-      return {...o,desc:(o.desc||'')+' • حتى '+ending,fullTitle:o.name+' (عرض)',badge:branchLabel,
+    function ffOfferCard(o,now=ffOfferTime()) {
+      const active=ffOfferActiveBranches(o,now),selected=state.branch&&active.includes(state.branch)?[state.branch]:active;
+      const ends=Object.hasOwn(o,'branchWindows')?selected.map(b=>Date.parse(o.branchWindows[b].endsAt)):[Date.parse(o.endsAt)];
+      const end=ends.length?Math.min(...ends):Date.parse(o.endsAt);
+      const ending=new Intl.DateTimeFormat('ar-YE',{timeZone:'Asia/Aden',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}).format(new Date(end));
+      const branchLabel=active.length===1?'متاح الآن • '+active[0]:'عرض مؤقت';
+      const timing=ends.length>1&&Math.min(...ends)!==Math.max(...ends)?' • تختلف أوقات الانتهاء حسب الفرع':' • حتى '+ending;
+      return {...o,desc:(o.desc||'')+timing,fullTitle:o.name+' (عرض)',badge:branchLabel,
         img:o.imagePath?'./'+o.imagePath:(ITEM_MAP[o.photoFallback]?.img||''),contain:Boolean(o.imagePath),
         requiresMeal:false,available:true,offer:true};
     }
+    const ffOfferSignature=(now=ffOfferTime())=>JSON.stringify([state.branch,[...ffOffers.values()].map(o=>[o.id,ffOfferActiveBranches(o,now)])]);
     function ffRenderOfferList(){
-      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o)&&(!state.branch||o.branches.includes(state.branch))).map(o=>ITEM_MAP[o.id]);
+      const now=ffOfferTime();
+      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o,now)&&(!state.branch||ffOfferActiveBranches(o,now).includes(state.branch))).map(o=>ITEM_MAP[o.id]=ffOfferCard(o,now));
+      ffOfferVisibleSignature=ffOfferSignature(now);
     }
     function ffOfferRemove(id) {
       if(state.cart[id]){removeLine(id);ffOfferReviewRequired=true;}
-      delete ITEM_MAP[id];
-      ffOffers.delete(id);
+      delete ITEM_MAP[id];ffOffers.delete(id);
     }
-    function ffExpireOffers() {
-      let changed=false,removed=false;
-      for(const [id,o] of [...ffOffers])if(!ffOfferActive(o)){
+    function ffOfferPruneCart(now=ffOfferTime()){
+      const ids=ffOfferCartIds();
+      if(!ids.length||ffOfferCompatible(ids,state.branch,now))return false;
+      const invalid=ids.filter(id=>!ffOfferCompatible([id],state.branch,now));
+      for(const id of invalid)removeLine(id);
+      const remaining=ffOfferCartIds();
+      // Never keep incompatible combined offers when a common branch closes.
+      if(remaining.length&&!ffOfferCompatible(remaining,state.branch,now))for(const id of remaining)removeLine(id);
+      ffOfferReviewRequired=true;return true;
+    }
+    function ffExpireOffers(){
+      const now=ffOfferTime();let changed=false,removed=false;
+      for(const [id,o] of [...ffOffers])if(!ffOfferActive(o,now)){
         removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);changed=true;
       }
+      if(ffOfferPruneCart(now)){removed=true;changed=true;}
+      changed=changed||ffOfferVisibleSignature!==ffOfferSignature(now);
       if(changed){
         ffRenderOfferList();saveState();renderMenu();renderOrderSummaryAndBar();
-        if(removed)showToast('انتهى العرض وأزيل من السلة؛ راجع طلبك قبل الإرسال');
+        if(removed)showToast('انتهى العرض أو لم يعد متاحاً للفرع؛ راجع طلبك قبل الإرسال');
       }
       return changed;
     }
     function ffApplyOffers(data,requestStart){
-      const oldPrices = Object.fromEntries([...ffOffers].map(([id,o])=>[id,o.price]));
+      const oldPrices=Object.fromEntries([...ffOffers].map(([id,o])=>[id,o.price]));
       ffOfferServerTime=Date.parse(data.serverNow);ffOfferRequestStart=requestStart;
-      const incoming = new Map(data.offers.filter(o=>ffOfferActive(o)).map(o=>[o.id,o]));
+      const incoming=new Map(data.offers.filter(o=>ffOfferActive(o)).map(o=>[o.id,o]));
       let removed=false,priceChanged=false;
-      for(const [id,o] of [...ffOffers]){
-        if(!incoming.has(id)){removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);}
-      }
+      for(const [id,o] of [...ffOffers])if(!incoming.has(id)){removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);}
       for(const [id,o] of incoming){
         ffOffers.set(id,o);ITEM_MAP[id]=ffOfferCard(o);
-        if(state.cart[id]&&state.branch&&!o.branches.includes(state.branch)){removeLine(id);removed=true;ffOfferReviewRequired=true;}
         if(state.cart[id]&&oldPrices[id]!==undefined&&oldPrices[id]!==o.price){priceChanged=true;ffOfferReviewRequired=true;}
       }
+      if(ffOfferPruneCart())removed=true;
       for(const [id,qty] of Object.entries(ffPendingOfferQty)){
         if(ffOfferAllowed(id))state.cart[id]=Math.min(999,qty);
         else {removed=true;ffOfferReviewRequired=true;}
@@ -2293,10 +2331,9 @@
       if(removed)showToast('عرض سابق لم يعد متاحاً لهذا الفرع أو انتهى؛ راجع طلبك');
       else if(priceChanged)showToast('تغير سعر العرض؛ راجع طلبك');
     }
-    function ffOfferBranchChange(next) {
+    function ffOfferBranchChange(next){
       if(Object.keys(ffPendingOfferQty).length){showToast('انتظر التحقق من العرض المحفوظ أولاً');return false;}
-      const blocked=Object.keys(state.cart).find(id=>ffIsOffer(id)&&(!ffOffers.get(id)||!ffOffers.get(id).branches.includes(next)));
-      if(blocked){showToast('العرض حصري للفرع المحدد؛ احذفه من السلة أولاً لتغيير الفرع');return false;}
+      if(!ffOfferCompatible(ffOfferCartIds(),next)){showToast('العرض غير متاح الآن للفرع؛ احذفه من السلة أولاً لتغيير الفرع');return false;}
       return true;
     }
     window.FFOfferLifecycle={clearPending:()=>{for(const id of Object.keys(ffPendingOfferQty))delete ffPendingOfferQty[id];}};
