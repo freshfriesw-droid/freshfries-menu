@@ -34,3 +34,13 @@ now=Date.parse(openCairo.endsAt)-Date.parse(opening);ctx.qa.expire();assert.equa
 now=Date.parse(endLate)-Date.parse(opening);ctx.qa.expire();assert.equal(items().length,0);assert(!ctx.ITEM_MAP[id]);
 assert.throws(()=>ctx.qa.validate({...open,marketingOffers:[{...marketing,price:2001}]}));
 console.log('PASS marketing visibility: closed hours, branch selection, open purchase, closure cart pruning, final expiry and mismatched prices');
+
+now=0;ctx.state.branch='';ctx.state.cart={};
+const dateOnly={serverNow:morning,offers:[marketing]};
+ctx.qa.validate(dateOnly);ctx.qa.apply(dateOnly,0);
+assert.equal(items().length,1);assert(items()[0].available);assert(ctx.qa.allowed(id));ctx.state.cart[id]=1;
+for(const b of branches){assert(ctx.qa.branch(b));ctx.state.branch=b;ctx.qa.expire();assert(ctx.qa.allowed(id));assert.equal(ctx.state.cart[id],1);}
+now=Date.parse(endEarly)-Date.parse(morning);ctx.qa.expire();assert(items()[0].available);assert(ctx.qa.allowed(id));assert.equal(ctx.state.cart[id],1);
+now=Date.parse(endLate)-Date.parse(morning)-1;ctx.qa.expire();assert(ctx.qa.allowed(id));assert.equal(items().length,1);
+now++;ctx.qa.expire();assert(!ctx.qa.allowed(id));assert.equal(items().length,0);assert(!ctx.state.cart[id]);
+console.log('PASS date-only offers: all branches orderable before opening and after closing; exact global expiration');
