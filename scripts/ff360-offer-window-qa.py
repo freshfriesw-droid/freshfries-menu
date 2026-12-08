@@ -44,5 +44,12 @@ try:
  assert visible("2026-12-08T09:00:00+03:00")
  assert visible("2026-12-10T00:59:59+03:00") and not visible("2026-12-10T01:00:00+03:00")
  print("PASS marketing period independently of sales windows")
+ date_src=(ROOT/"supabase/ff360-offer-date-only.sql").read_text()
+ assert "SELECT j,kh.ff360_offer_active_windows(j - ARRAY['branchWindows','branchEndsAt','businessDays'],statement_timestamp()) AS availability FROM approved" in date_src
+ assert "FROM active WHERE availability IS NOT NULL" in date_src
+ assert visible("2026-12-08T03:00:00+03:00") and visible("2026-12-09T23:00:00+03:00")
+ assert not visible("2026-12-10T01:00:00+03:00")
+ print("PASS date-only public sales projection and exact final expiration")
+
  print("PASS D137 nine source-derived windows, opening/closing boundaries, overnight gaps, legacy clamp, malformed and incomplete schedule rejection")
 finally:subprocess.run(["docker","rm","-f",PG],check=False,stdout=subprocess.DEVNULL)
