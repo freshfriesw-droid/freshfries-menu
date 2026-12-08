@@ -1178,7 +1178,9 @@
                 </div>
               `;
 
-            const counterHtml = item.requiresMeal
+            const counterHtml = item.offer && item.available===false
+              ? `<span class="text-[10px] font-bold text-stone-600 bg-stone-100 rounded-lg px-2 py-1.5 text-center">متاح للعرض فقط</span>`
+              : item.requiresMeal
               ? `
                 <div class="flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-red-50 hover:bg-brand-red text-brand-red hover:text-white border border-brand-red/25 text-[11px] font-extrabold whitespace-nowrap transition">
                   <span>اختر الوجبة</span>
@@ -2227,6 +2229,8 @@
 
     // Approved timed offers: no local clock or cached offer price is trusted.
     const ffOffers = new Map();
+    // Marketing visibility is independent of operational order windows.
+    const ffMarketingOffers = new Map();
     let ffOfferServerTime = NaN, ffOfferRequestStart = 0, ffOfferReviewRequired = false;
     let ffOfferVisibleSignature='';
     const ffOfferTime = () => ffOfferServerTime + Math.max(0,performance.now()-ffOfferRequestStart);
@@ -2245,6 +2249,12 @@
     function ffValidateOffers(data) {
       const now=Date.parse(data.serverNow);
       if(!Number.isFinite(now)||!Array.isArray(data.offers)||data.offers.length>100)throw Error('offer clock');
+      if(Object.hasOwn(data,'marketingOffers')){
+        if(!Array.isArray(data.marketingOffers)||data.marketingOffers.some(o=>!o||Object.hasOwn(o,'branchWindows')||!ffOfferGlobalActive(o,now)))throw Error('invalid marketing offers');
+        ffValidateOffers({serverNow:data.serverNow,offers:data.marketingOffers});
+        const catalog=new Map(data.marketingOffers.map(o=>[o.id,o]));
+        for(const o of data.offers){const m=catalog.get(o.id);if(!m||m.price!==o.price||m.name!==o.name||m.imagePath!==o.imagePath||!o.branches.every(b=>m.branches.includes(b)))throw Error('offer marketing mismatch');}
+      }
       const seen=new Set();
       for(const o of data.offers){
         if(!o||!ffIsOffer(o.id)||o.id!=='ofr_'+o.sku||seen.has(o.id)||
@@ -2278,10 +2288,23 @@
         img:o.imagePath?'./'+o.imagePath:(ITEM_MAP[o.photoFallback]?.img||''),contain:Boolean(o.imagePath),
         requiresMeal:false,available:true,offer:true};
     }
-    const ffOfferSignature=(now=ffOfferTime())=>JSON.stringify([state.branch,[...ffOffers.values()].map(o=>[o.id,ffOfferActiveBranches(o,now)])]);
+    function ffMarketingCard(o,now=ffOfferTime()){
+      const active=ffOfferActiveBranches(ffOffers.get(o.id),now);
+      const available=state.branch?active.includes(state.branch):active.length>0;
+      const ending=new Intl.DateTimeFormat('ar-YE',{timeZone:'Asia/Aden',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}).format(new Date(o.endsAt));
+      return {...o,desc:(o.desc||'')+' • حتى '+ending+' (تختلف أوقات الطلب حسب دوام الفرع)',fullTitle:o.name+' (عرض)',
+        badge:available?(active.length===1?'متاح الآن • '+active[0]:'عرض متاح الآن'):'الطلب خلال دوام الفرع',
+        img:o.imagePath?'./'+o.imagePath:(ITEM_MAP[o.photoFallback]?.img||''),contain:Boolean(o.imagePath),
+        requiresMeal:false,available,offer:true};
+    }
+    const ffOfferSignature=(now=ffOfferTime())=>JSON.stringify([state.branch,[...ffOffers.values()].map(o=>[o.id,ffOfferActiveBranches(o,now)]),[...ffMarketingOffers.values()].filter(o=>ffOfferGlobalActive(o,now)).map(o=>o.id)]);
     function ffRenderOfferList(){
       const now=ffOfferTime();
-      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=[...ffOffers.values()].filter(o=>ffOfferActive(o,now)&&(!state.branch||ffOfferActiveBranches(o,now).includes(state.branch))).map(o=>ITEM_MAP[o.id]=ffOfferCard(o,now));
+      const marketing=[...ffMarketingOffers.values()].filter(o=>ffOfferGlobalActive(o,now)&&(!state.branch||o.branches.includes(state.branch)));
+      const visible=new Set(marketing.map(o=>o.id));
+      const cards=marketing.map(o=>ITEM_MAP[o.id]=ffMarketingCard(o,now));
+      for(const o of ffOffers.values())if(!visible.has(o.id)&&ffOfferActive(o,now)&&(!state.branch||ffOfferActiveBranches(o,now).includes(state.branch)))cards.push(ITEM_MAP[o.id]=ffOfferCard(o,now));
+      MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=cards;
       ffOfferVisibleSignature=ffOfferSignature(now);
     }
     function ffOfferRemove(id) {
@@ -2303,6 +2326,9 @@
       for(const [id,o] of [...ffOffers])if(!ffOfferActive(o,now)){
         removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);changed=true;
       }
+      for(const [id,o] of [...ffMarketingOffers])if(!ffOfferGlobalActive(o,now)){
+        ffMarketingOffers.delete(id);if(!ffOffers.has(id))delete ITEM_MAP[id];changed=true;
+      }
       if(ffOfferPruneCart(now)){removed=true;changed=true;}
       changed=changed||ffOfferVisibleSignature!==ffOfferSignature(now);
       if(changed){
@@ -2315,6 +2341,9 @@
       const oldPrices=Object.fromEntries([...ffOffers].map(([id,o])=>[id,o.price]));
       ffOfferServerTime=Date.parse(data.serverNow);ffOfferRequestStart=requestStart;
       const incoming=new Map(data.offers.filter(o=>ffOfferActive(o)).map(o=>[o.id,o]));
+      const marketing=new Map((data.marketingOffers||[]).filter(o=>ffOfferGlobalActive(o,ffOfferTime())).map(o=>[o.id,o]));
+      for(const id of ffMarketingOffers.keys())if(!marketing.has(id)&&!incoming.has(id))delete ITEM_MAP[id];
+      ffMarketingOffers.clear();for(const [id,o] of marketing)ffMarketingOffers.set(id,o);
       let removed=false,priceChanged=false;
       for(const [id,o] of [...ffOffers])if(!incoming.has(id)){removed=removed||Boolean(state.cart[id]);ffOfferRemove(id);}
       for(const [id,o] of incoming){

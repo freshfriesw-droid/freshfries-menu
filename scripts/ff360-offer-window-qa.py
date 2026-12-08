@@ -32,5 +32,17 @@ try:
  o=json.loads(json.dumps(p));o["branchWindows"][sam][0]["endsAt"]="invalid";assert active("2026-12-09T12:00:00+03:00",o) is None
  o=json.loads(json.dumps(p));o["branchWindows"][sam][1]["startsAt"]=o["branchWindows"][sam][0]["startsAt"];assert active("2026-12-09T12:00:00+03:00",o) is None
  legacy={k:p[k] for k in ("startsAt","endsAt","branches")};assert active("2026-12-09T12:00:00+03:00",legacy)["branches"]==p["branches"]
+ # Verify the exact marketing filter in the additive RPC, without modifying production schedules.
+ marketing_src=(ROOT/"supabase/ff360-offer-marketing-visibility.sql").read_text()
+ predicate=re.search(r"FROM approved WHERE (kh\.ff360_offer_active_windows\(j - ARRAY\['branchWindows','branchEndsAt','businessDays'\],statement_timestamp\(\)\) IS NOT NULL)",marketing_src).group(1)
+ def visible(at,obj=p):
+  j=json.dumps(obj,ensure_ascii=False).replace("'","''")
+  expr=predicate.replace("statement_timestamp()",f"'{at}'::timestamptz")
+  return sql(f"SELECT ({expr}) FROM (SELECT '{j}'::jsonb j) s")=="t"
+ assert not visible("2026-12-07T08:59:59+03:00")
+ assert visible("2026-12-08T08:05:00+03:00") and active("2026-12-08T08:05:00+03:00") is None
+ assert visible("2026-12-08T09:00:00+03:00")
+ assert visible("2026-12-10T00:59:59+03:00") and not visible("2026-12-10T01:00:00+03:00")
+ print("PASS marketing period independently of sales windows")
  print("PASS D137 nine source-derived windows, opening/closing boundaries, overnight gaps, legacy clamp, malformed and incomplete schedule rejection")
 finally:subprocess.run(["docker","rm","-f",PG],check=False,stdout=subprocess.DEVNULL)

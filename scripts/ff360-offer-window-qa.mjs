@@ -16,3 +16,21 @@ for(const mutate of [o=>delete o.branchWindows[branches[1]],o=>o.branchWindows[b
 const legacy={...offer};delete legacy.branchWindows;delete legacy.offerEndsAt;ctx.qa.validate({serverNow:at,offers:[legacy]});
 assert.equal(ctx.qa.active(legacy,Date.parse(endEarly)).length,0);
 console.log('PASS actual offer UI logic: per-branch exact cutoff, cart removal/review, compatible Cairo preservation, malformed schedule, legacy expiry');
+
+const marketing={...offer,endsAt:endLate};delete marketing.branchWindows;delete marketing.offerEndsAt;
+const morning='2026-12-08T08:05:00+03:00',opening='2026-12-08T09:05:00+03:00';
+const items=()=>ctx.MENU_CATEGORIES[0].groups[0].items;
+now=0;ctx.state.branch='';ctx.state.cart={};
+const closed={serverNow:morning,offers:[],marketingOffers:[marketing]};
+ctx.qa.validate(closed);ctx.qa.apply(closed,0);
+assert.equal(items().length,1);assert.equal(items()[0].available,false);assert(!ctx.qa.allowed(id));
+const openCairo={...offer,branches:[branches[0]],endsAt:'2026-12-09T01:00:00+03:00',branchWindows:{[branches[0]]:{startsAt:'2026-12-08T09:00:00+03:00',endsAt:'2026-12-09T01:00:00+03:00'}}};
+const open={serverNow:opening,offers:[openCairo],marketingOffers:[marketing]};
+ctx.qa.validate(open);ctx.qa.apply(open,0);
+assert.equal(items().length,1);assert(items()[0].available);assert(ctx.qa.allowed(id));
+ctx.state.branch=branches[1];ctx.qa.expire();assert.equal(items().length,1);assert(!items()[0].available);assert(!ctx.qa.allowed(id));
+ctx.state.branch=branches[0];ctx.qa.expire();assert(items()[0].available);ctx.state.cart[id]=1;
+now=Date.parse(openCairo.endsAt)-Date.parse(opening);ctx.qa.expire();assert.equal(items().length,1);assert(!items()[0].available);assert(!ctx.state.cart[id]);assert(!ctx.qa.allowed(id));
+now=Date.parse(endLate)-Date.parse(opening);ctx.qa.expire();assert.equal(items().length,0);assert(!ctx.ITEM_MAP[id]);
+assert.throws(()=>ctx.qa.validate({...open,marketingOffers:[{...marketing,price:2001}]}));
+console.log('PASS marketing visibility: closed hours, branch selection, open purchase, closure cart pruning, final expiry and mismatched prices');
