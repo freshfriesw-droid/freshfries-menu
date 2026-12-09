@@ -1,7 +1,7 @@
 name: FF360 approved offer branch windows QA
 on:
   pull_request:
-    paths: ['index.html','supabase/ff360-offer-branch-windows.sql','qa/ff360-d137-window-fixture.json','scripts/ff360-offer-window-qa.*','.github/workflows/ff360-offer-window-qa.yml']
+    paths: ['index.html','supabase/ff360-offer-branch-windows.sql','supabase/ff360-offer-marketing-visibility.sql','supabase/ff360-offer-date-only.sql','qa/ff360-d137-window-fixture.json','scripts/ff360-offer-window-qa.*','.github/workflows/ff360-offer-window-qa.yml']
 permissions:
   contents: read
 jobs:

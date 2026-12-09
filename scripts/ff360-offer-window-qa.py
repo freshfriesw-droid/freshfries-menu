@@ -51,5 +51,45 @@ try:
  assert not visible("2026-12-10T01:00:00+03:00")
  print("PASS date-only public sales projection and exact final expiration")
 
+ # Execute the exact D165 public RPC body as anon in disposable PostgreSQL.
+ # No production migration or campaign mutation: fixture times relative to isolated DB.
+ exact_rpc=re.search(r"CREATE OR REPLACE FUNCTION public\.ff_public_menu_live\(\)[\s\S]*?\$function\$;",date_src).group()
+ sql("""CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+ CREATE TABLE kh."البنود_والمعلومات" ("رمز_البند" text PRIMARY KEY,"المحتوى" jsonb NOT NULL);
+ CREATE FUNCTION public.ff_public_menu_v14() RETURNS jsonb LANGUAGE sql AS $
+ SELECT '{"base_fixture":true,"marketingOffers":[{"private_fixture":"must disappear"}]}'::jsonb $;
+ REVOKE ALL ON FUNCTION kh.ff360_offer_active_windows(jsonb,timestamptz) FROM PUBLIC,anon,authenticated,service_role;
+ """+exact_rpc+"""
+ REVOKE ALL ON FUNCTION public.ff_public_menu_live() FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION public.ff_public_menu_live() TO anon,authenticated,service_role;
+ """)
+ fixture={**p,"id":"ofr_QA-D165","sku":"QA-D165","name":"QA approved","desc":"QA description","price":2000,"items":[{"name":"QA item","qty":1}],"imagePath":"offers/qa.png","approval":"approved","enabled":True,"imagePolicy":"FF-MKT-POL-IMG-001","imageRequired":True,"imageApproved":True,"publicationBlocked":False,"private_fixture":"must not appear"}
+ j=json.dumps(fixture,ensure_ascii=False).replace("'","''")
+ sql(f"""INSERT INTO kh."البنود_والمعلومات" VALUES ('MENU-OFR-QA','{j}'::jsonb||jsonb_build_object('startsAt',statement_timestamp()-interval '1 day','endsAt',statement_timestamp()+interval '1 day'));""")
+ # All offer metadata except the approved public contract must be absent.
+ def public_reply():
+  return json.loads(sql("SET ROLE anon; SELECT public.ff_public_menu_live();"))
+ reply=public_reply()
+ assert reply["base_fixture"] is True and "marketingOffers" not in reply and len(reply["offers"])==1
+ offer=reply["offers"][0]
+ assert set(offer)=={"id","sku","name","desc","price","startsAt","endsAt","branches","items","imagePath"}
+ assert offer["branches"]==p["branches"] and offer["price"]==2000 and offer["items"]==fixture["items"]
+ assert "private_fixture" not in json.dumps(reply) and "branchWindows" not in offer
+ assert sql("SELECT NOT has_schema_privilege('anon','kh','USAGE') AND NOT has_function_privilege('anon','kh.ff360_offer_active_windows(jsonb,timestamptz)','EXECUTE')")=="t"
+ # Individual approval/image guards, nonmatching record code, malformed and future/expired dates.
+ sql('CREATE TABLE public.qa_approved AS SELECT * FROM kh."البنود_والمعلومات"')
+ for key,value in [("approval","pending"),("enabled",False),("imagePolicy","wrong"),("imageRequired",False),("imageApproved",False),("publicationBlocked",True),("imagePath","https://invalid.example/qa.png"),("branches",["not-approved"]),("startsAt","invalid")]:
+  v=json.dumps(value,ensure_ascii=False).replace("'","''")
+  sql(f"""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved)||jsonb_build_object('{key}','{v}'::jsonb)""")
+  assert public_reply()["offers"]==[],key
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved)||jsonb_build_object('startsAt',statement_timestamp()+interval '1 hour','endsAt',statement_timestamp()+interval '2 hours')""")
+ assert public_reply()["offers"]==[]
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved)||jsonb_build_object('startsAt',statement_timestamp()-interval '2 hours','endsAt',statement_timestamp()-interval '1 hour')""")
+ assert public_reply()["offers"]==[]
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved),"رمز_البند"='OTHER-QA'""")
+ assert public_reply()["offers"]==[]
+ print("PASS exact D165 public RPC: authorized dates independent of legacy hours, approval/image guards, public redaction, anon scope, future/expired denial")
+
+
  print("PASS D137 nine source-derived windows, opening/closing boundaries, overnight gaps, legacy clamp, malformed and incomplete schedule rejection")
 finally:subprocess.run(["docker","rm","-f",PG],check=False,stdout=subprocess.DEVNULL)
