@@ -117,6 +117,23 @@ try:
  assert sql("SELECT NOT has_schema_privilege('anon','kh','USAGE') AND NOT has_function_privilege('anon','kh.ff360_offer_active_windows(jsonb,timestamptz)','EXECUTE')")=="t"
  print("PASS nested public item projection: approved names/quantities only, order preserved, malformed offer isolated, ACL and campaign dates unchanged")
 
+ # Public menu feeds the existing private F10 mapping review: retain its approved scalar
+ # component identities without passing arbitrary source objects or new fields.
+ sql((ROOT/"supabase/ff360-offer-public-component-identity.sql").read_text())
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved) WHERE "رمز_البند"='MENU-OFR-QA'""")
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=jsonb_set("المحتوى",'{items}', '[{"name":"QA item","qty":1,"sku":"FF-MN-001","cost":123,"ingredients":["restricted"]},{"name":"QA partner","qty":2,"sku":null,"partner":"QA partner","private_fixture":"restricted"}]'::jsonb) WHERE "رمز_البند"='MENU-OFR-QA'""")
+ reply=public_reply()
+ mapped=next(o for o in reply["offers"] if o["sku"]=="QA-D165")
+ assert mapped["items"]==[{"name":"QA item","qty":1,"sku":"FF-MN-001"},{"name":"QA partner","qty":2,"sku":None,"partner":"QA partner"}]
+ assert all(x not in json.dumps(mapped) for x in ("cost","ingredients","private_fixture","restricted"))
+ # Invalid optional identifiers fail closed without breaking the displayed approved item.
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=jsonb_set("المحتوى",'{items}', '[{"name":"QA item","qty":1,"sku":{"secret":"fixture"},"partner":{"secret":"fixture"}},{"name":"QA second","qty":2,"sku":"invalid-reference"},{"name":"QA catalog","qty":3,"sku":"FF-MN-001","partner":"conflicting"}]'::jsonb) WHERE "رمز_البند"='MENU-OFR-QA'""")
+ mapped=next(o for o in public_reply()["offers"] if o["sku"]=="QA-D165")
+ assert mapped["items"]==[{"name":"QA item","qty":1},{"name":"QA second","qty":2},{"name":"QA catalog","qty":3,"sku":"FF-MN-001"}]
+ assert sql("SELECT NOT has_schema_privilege('anon','kh','USAGE') AND NOT has_function_privilege('anon','kh.ff360_offer_active_windows(jsonb,timestamptz)','EXECUTE')")=="t"
+ print("PASS F10 component identity compatibility: validated scalar SKU and partner retained; nested/invalid metadata denied")
+
+
 
 
  print("PASS D137 nine source-derived windows, opening/closing boundaries, overnight gaps, legacy clamp, malformed and incomplete schedule rejection")
