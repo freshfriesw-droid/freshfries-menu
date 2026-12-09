@@ -93,6 +93,31 @@ try:
  assert public_reply()["offers"]==[]
  print("PASS exact D165 public RPC: authorized dates independent of legacy hours, approval/image guards, public redaction, anon scope, future/expired denial")
 
+ # Execute the guarded additive projection migration on the exact prior D165 function.
+ # Restore only disposable fixture and keep the existing checks and ACL.
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved),"رمز_البند"='MENU-OFR-QA'""")
+ baseline=public_reply()
+ assert len(baseline["offers"])==1
+ projection=(ROOT/"supabase/ff360-offer-public-item-projection.sql").read_text()
+ sql(projection)
+ after=public_reply()
+ assert after["offers"]==baseline["offers"],"unchanged approved public items and campaign"
+ # Extra internal keys at the nested item level must never be emitted.
+ sql("""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=jsonb_set("المحتوى",'{items}', '[{"name":"QA item","qty":1,"private_fixture":{"cost":123,"ingredients":["restricted"],"supplier":"fixture"}},{"name":"QA second","qty":2,"sku":"internal-reference","partner":true}]'::jsonb)""")
+ safe=public_reply()
+ assert safe["offers"][0]["items"]==[{"name":"QA item","qty":1},{"name":"QA second","qty":2}]
+ assert all(secret not in json.dumps(safe) for secret in ("private_fixture","ingredients","supplier","internal-reference","partner"))
+ # A bad offer is isolated; another valid campaign and the base menu must remain available.
+ sql("""INSERT INTO kh."البنود_والمعلومات" SELECT 'MENU-OFR-SECOND',"المحتوى"||'{"id":"ofr_QA-SECOND","sku":"QA-SECOND"}'::jsonb FROM public.qa_approved""")
+ for key,value in [("items",None),("items",[]),("items",{"name":"wrong","qty":1}),("items",[{"name":"bad","qty":0}]),("items",[{"name":"bad","qty":1.5}]),("items",[{"name":"bad","qty":"1"}]),("items",[{"name":"bad","qty":1000}]),("items",[{"name":"","qty":1}]),("items",[{"name":"ok","qty":1},None]),("price","bad"),("price",0),("price",2147483648),("price",1.5)]:
+  v=json.dumps(value,ensure_ascii=False).replace("'","''")
+  sql(f"""UPDATE kh."البنود_والمعلومات" SET "المحتوى"=(SELECT "المحتوى" FROM public.qa_approved)||jsonb_build_object('{key}','{v}'::jsonb) WHERE "رمز_البند"='MENU-OFR-QA'""")
+  reply=public_reply()
+  assert reply["base_fixture"] is True and [o["sku"] for o in reply["offers"]]==["QA-SECOND"],(key,value)
+ assert sql("SELECT NOT has_schema_privilege('anon','kh','USAGE') AND NOT has_function_privilege('anon','kh.ff360_offer_active_windows(jsonb,timestamptz)','EXECUTE')")=="t"
+ print("PASS nested public item projection: approved names/quantities only, order preserved, malformed offer isolated, ACL and campaign dates unchanged")
+
+
 
  print("PASS D137 nine source-derived windows, opening/closing boundaries, overnight gaps, legacy clamp, malformed and incomplete schedule rejection")
 finally:subprocess.run(["docker","rm","-f",PG],check=False,stdout=subprocess.DEVNULL)
