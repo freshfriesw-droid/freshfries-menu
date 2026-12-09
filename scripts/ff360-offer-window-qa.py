@@ -1,7 +1,10 @@
 from pathlib import Path
 import re,json,subprocess,time
 ROOT=Path(__file__).resolve().parents[1];PG="ff360-offer-window-qa"
-def run(*args,input=None):return subprocess.run(args,input=input,text=True,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.strip()
+def run(*args,input=None):
+ try:return subprocess.run(args,input=input,text=True,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.strip()
+ except subprocess.CalledProcessError as e:
+  print(e.stderr,flush=True);raise
 def sql(q):return run("docker","exec","-i",PG,"psql","-U","postgres","-d","postgres","-Atq","-v","ON_ERROR_STOP=1",input=q)
 src=(ROOT/"supabase/ff360-offer-branch-windows.sql").read_text()
 definition=re.search(r"CREATE FUNCTION kh\.ff360_offer_active_windows\([\s\S]*?\$function\$\s*;",src).group()
@@ -56,8 +59,8 @@ try:
  exact_rpc=re.search(r"CREATE OR REPLACE FUNCTION public\.ff_public_menu_live\(\)[\s\S]*?\$function\$;",date_src).group()
  sql("""CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
  CREATE TABLE kh."البنود_والمعلومات" ("رمز_البند" text PRIMARY KEY,"المحتوى" jsonb NOT NULL);
- CREATE FUNCTION public.ff_public_menu_v14() RETURNS jsonb LANGUAGE sql AS $
- SELECT '{"base_fixture":true,"marketingOffers":[{"private_fixture":"must disappear"}]}'::jsonb $;
+ CREATE FUNCTION public.ff_public_menu_v14() RETURNS jsonb LANGUAGE sql AS $fixture$
+ SELECT '{"base_fixture":true,"marketingOffers":[{"private_fixture":"must disappear"}]}'::jsonb $fixture$;
  REVOKE ALL ON FUNCTION kh.ff360_offer_active_windows(jsonb,timestamptz) FROM PUBLIC,anon,authenticated,service_role;
  """+exact_rpc+"""
  REVOKE ALL ON FUNCTION public.ff_public_menu_live() FROM PUBLIC;
