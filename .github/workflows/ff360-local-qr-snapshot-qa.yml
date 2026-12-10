@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install pinned test dependency
         run: |
           python -m pip install playwright==1.57.0
@@ -19,6 +21,7 @@ jobs:
         run: |
           node --check order-details.js
           python tests/local-qr-snapshot-qa.py
+          python tests/dish-assets-qa.py
   public-parity:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: fixture

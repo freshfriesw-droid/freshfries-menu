@@ -14,6 +14,12 @@ for raw in paths:
     local=path.split('?')[0]
     assert '/' not in local
     checks.append((path,(root/local).read_bytes(),False))
+# Check actual published local photo bytes too.
+images=sorted(set(re.findall(rb"'(\./assets/menu-dishes/[a-f0-9]{40}\.jpg)'",source)))
+assert images
+for raw in images:
+    path=raw.decode().removeprefix('./')
+    checks.append((path,(root/path).read_bytes(),False))
 for attempt in range(12):
     failures=[]
     for path, expected, html in checks:
@@ -31,7 +37,7 @@ for attempt in range(12):
             failures.append(path or '/')
             print('Mismatch/unavailable',attempt+1,path or '/',type(exc).__name__,flush=True)
     if not failures:
-        print('PASS exact published menu HTML and all four local JS assets',flush=True)
+        print('PASS exact published menu HTML, all four local JS assets and dish images',flush=True)
         break
     if attempt==11:
         raise AssertionError('Deployment not verified: '+', '.join(failures))

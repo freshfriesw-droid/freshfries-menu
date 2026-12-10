@@ -1,0 +1,1 @@
+F5 C3: 30 existing dish-option photos extracted without re-encoding from approved baseline 1ce14d34; duplicate bytes share 26 immutable assets. Browser fixture and public parity test cover all asset bytes. No change to prices, approved photos, or external release authorization.
