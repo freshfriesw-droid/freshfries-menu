@@ -13,7 +13,7 @@
   controls.insertAdjacentHTML('beforeend', `
     <div id="ffPendingOrder" class="hidden rounded-2xl border border-amber-200 bg-amber-50 p-3 text-center space-y-2" role="status">
       <p class="text-sm font-extrabold text-stone-800">هل تريد بدء طلب جديد؟</p>
-      <p class="text-xs text-stone-600">تم اعتماد الطلب في العداد. يمكنك الاحتفاظ بالسلة.</p>
+      <p class="text-xs text-stone-600">تم تجهيز الطلب. يمكنك الاحتفاظ بالسلة.</p>
       <button id="ffReviewSentBtn" type="button" class="w-full rounded-xl bg-brand-red text-white px-3 py-2.5 text-sm font-extrabold">بدء طلب جديد</button>
     </div>
     <button id="ffClearBottomBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-200 bg-white text-brand-red text-sm font-extrabold hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed">
@@ -53,7 +53,7 @@
     mode = kind;
     confirmationSignature = signature();
     byId('ffCartConfirmTitle').textContent = kind === 'sent' ? 'هل تريد بدء طلب جديد؟' : 'هل تريد إفراغ السلة بالكامل؟';
-    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'تم احتساب الطلب. يمكنك إفراغ السلة لبدء طلب جديد أو الاحتفاظ بها لإعادة الإرسال أو عرض الكود.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
+    byId('ffCartConfirmText').textContent = kind === 'sent' ? 'تم تجهيز الطلب. يمكنك إفراغ السلة لبدء طلب جديد أو الاحتفاظ بها لإعادة الإرسال أو عرض الكود.' : 'سيتم حذف جميع الأصناف والإضافات وملاحظات الطلب وإلغاء تحديد الفرع ونوع الخدمة. لن يُرسل أي طلب.';
     byId('ffCartConfirmYes').textContent = kind === 'sent' ? 'نعم، بدء طلب جديد' : 'نعم، إفراغ السلة';
     openModal('ffCartConfirm');
   }

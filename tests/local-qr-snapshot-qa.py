@@ -89,3 +89,50 @@ with sync_playwright() as pw:
         print(f'PASS {width} successful QR counted once; cashier decode never counts',flush=True)
         context.close()
     browser.close()
+
+
+# Exact menu counter module, with synthetic RPC responses and no external network.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    context.route('**/*',lambda r: r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url=='https://metrics-fixture.invalid/' else r.abort())
+    p=context.new_page()
+    p.goto('https://metrics-fixture.invalid/')
+    p.add_script_tag(content="""
+        window.FF_PUBLIC_KEY='synthetic';
+        window.FF_API='https://metrics-fixture.invalid/ff_public_menu_live';
+        window.counterFixture={visit:12,confirmed_order:3};
+        window.counterFailure=false;window.eventCalls=[];
+        window.fetch=async (url,options)=>{
+            if(url.endsWith('ff_menu_count_event')){
+                eventCalls.push(JSON.parse(options.body));
+                return {ok:true};
+            }
+            if(counterFailure)throw Error('synthetic unavailable');
+            return {ok:true,json:async()=>counterFixture};
+        };
+    """)
+    p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='12'")
+    p.locator('#ffCounterToggle').click()
+    p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('آخر قراءة ناجحة:')")
+    assert p.locator('#ffConfirmedCount').inner_text()=='3'
+    assert 'مرات بدء الطلب' in p.locator('#ffCounterPanel').inner_text()
+    assert 'ليس مؤشرًا للمبيعات' in p.locator('#ffCounterPanel').inner_text()
+    p.evaluate("counterFixture={visit:99,confirmed_order:-1};window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('تعذر التحديث')")
+    assert p.locator('#ffVisitCount').inner_text()=='12'
+    assert p.locator('#ffConfirmedCount').inner_text()=='3'
+    p.evaluate("counterFailure=true;window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(100)
+    assert 'تعذر التحديث' in p.locator('#ffCounterStatus').inner_text()
+    p.evaluate("counterFailure=false;counterFixture={visit:0,confirmed_order:0};window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='0'")
+    assert p.locator('#ffConfirmedCount').inner_text()=='0'
+    assert p.evaluate("eventCalls.length")==1
+    assert p.evaluate("Object.keys(eventCalls[0]).sort().join(',')")=='p_event_id,p_kind'
+    assert p.evaluate("eventCalls[0].p_kind")=='visit'
+    print('PASS menu activity label, atomic counter freshness, zero and offline recovery; no extra events',flush=True)
+    context.close()
+    browser.close()
