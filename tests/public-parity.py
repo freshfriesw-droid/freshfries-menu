@@ -29,6 +29,11 @@ for attempt in range(12):
             with urllib.request.urlopen(req,timeout=15) as response:
                 assert response.status==200
                 assert urllib.parse.urlsplit(response.url).netloc=='menu.freshfriesz.com'
+                if path.startswith('assets/menu-dishes/'):
+                    directives={v.strip().lower() for h in response.headers.get_all('Cache-Control',[]) for v in h.split(',')}
+                    assert {'public','max-age=31536000','immutable'}<=directives
+                    assert not directives.intersection({'no-cache','no-store','private','must-revalidate'})
+                    assert {v for v in directives if v.startswith('max-age=')}=={'max-age=31536000'}
                 actual=response.read(5_000_001)
             normalized,count=beacon.subn(b'',actual) if html else (actual,0)
             assert actual==expected or (html and count==1 and normalized==expected)
