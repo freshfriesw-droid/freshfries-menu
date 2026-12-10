@@ -46,3 +46,61 @@ with sync_playwright() as pw:
         p.close()
     context.close();browser.close()
 print('PASS Chromium decoded each approved asset on root, integration query and local-QR URL',flush=True)
+
+# Route interception above deliberately disables the browser HTTP cache.
+# Exercise an actual loopback HTTP server instead, with no route interception.
+# Apply only the exact header entries checked into the Pages asset directory.
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from urllib.parse import urlsplit
+header_text=(root/'_headers').read_text(encoding='utf-8')
+header_rows=re.findall(r'^(/assets/menu-dishes/[a-f0-9]{40}\\.jpg)\\n  Cache-Control: (public, max-age=31536000, immutable)$',header_text,re.M)
+cache_headers=dict(header_rows)
+expected_paths={'/'+rel.removeprefix('./') for rel in new.values()}
+assert len(header_rows)==len(cache_headers)==len(expected_paths)
+assert set(cache_headers)==expected_paths
+assert header_text=='\\n\\n'.join(path+'\\n  Cache-Control: '+cache_headers[path] for path in sorted(cache_headers))+'\\n'
+requests=Counter()
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def do_GET(self):
+        path=urlsplit(self.path).path
+        if path in cache_headers:
+            requests[path]+=1
+            body=(root/path.lstrip('/')).read_bytes()
+            mime='image/jpeg'
+            cache=cache_headers[path]
+        elif path=='/':
+            body=b'<!doctype html><meta charset="utf-8"><body></body>'
+            mime='text/html; charset=utf-8'
+            cache='no-store'
+        else:
+            self.send_error(404);return
+        self.send_response(200)
+        self.send_header('Content-Type',mime)
+        self.send_header('Cache-Control',cache)
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers();self.wfile.write(body)
+server=ThreadingHTTPServer(('127.0.0.1',0),Fixture)
+thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+origin='http://127.0.0.1:'+str(server.server_port)
+try:
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+        context=browser.new_context(service_workers='block')
+        page=context.new_page()
+        def visit(query):
+            page.goto(origin+'/?visit='+query)
+            dimensions=page.evaluate("""async mapping=>Promise.all(Object.values(mapping).map(async src=>{const img=new Image();document.body.append(img);img.src=src;await img.decode();return [img.naturalWidth,img.naturalHeight]}))""",new)
+            assert len(dimensions)==30 and all(w>0 and h>0 for w,h in dimensions)
+        visit('cold')
+        assert set(requests)==expected_paths and all(n==1 for n in requests.values()),requests
+        cold_bytes=sum((root/path.lstrip('/')).stat().st_size*n for path,n in requests.items())
+        cold=requests.copy()
+        visit('warm')
+        assert requests==cold,('warm visit re-requested immutable JPEGs',requests-cold)
+        print(f'PASS local HTTP cache: cold JPEG body bytes={cold_bytes}; warm JPEG body bytes=0; 26 exact rules; no claim about total published page transfer',flush=True)
+        context.close();browser.close()
+finally:
+    server.shutdown();server.server_close();thread.join(timeout=3)
