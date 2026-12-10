@@ -55,7 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlsplit
 header_text=(root/'_headers').read_text(encoding='utf-8')
-header_rows=re.findall(r'^(/assets/menu-dishes/[a-f0-9]{40}\.jpg)\n  Cache-Control: (public, max-age=31536000, immutable)
+header_rows=re.findall(r'^(/assets/menu-dishes/[a-f0-9]{40}\.jpg)\n  Cache-Control: (public, max-age=31536000, immutable)$',header_text,re.M)
 cache_headers=dict(header_rows)
 expected_paths={'/'+rel.removeprefix('./') for rel in new.values()}
 assert len(header_rows)==len(cache_headers)==len(expected_paths)
