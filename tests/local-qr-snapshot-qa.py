@@ -136,3 +136,51 @@ with sync_playwright() as pw:
     print('PASS menu activity label, atomic counter freshness, zero and offline recovery; no extra events',flush=True)
     context.close()
     browser.close()
+
+# Multiple tabs must not overwrite each other's queued anonymous events.
+# All calls are synthetic; no actual event or sales count is written.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    origin='https://metrics-tabs.invalid/'
+    context.route('**/*',lambda r: r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url==origin else r.abort())
+    script=(root/'menu-metrics.js').read_text(encoding='utf-8')
+    fixtures="""
+        window.FF_PUBLIC_KEY='synthetic';
+        window.FF_API='https://metrics-tabs.invalid/ff_public_menu_live';
+        window.allowEvents=false;window.events=[];
+        window.fetch=async (url,options)=>{
+            if(url.endsWith('ff_menu_count_event')){
+                const value=JSON.parse(options.body);events.push(value);
+                if(!allowEvents)throw Error('offline fixture');
+                return {ok:true};
+            }
+            return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
+        };
+    """
+    p=context.new_page();q=context.new_page()
+    for page in (p,q):
+        page.goto(origin);page.add_script_tag(content=fixtures)
+    legacy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    p.evaluate("id=>localStorage.setItem('ff_menu_metrics_pending_v1',JSON.stringify([{kind:'confirmed_order',id}]))",legacy)
+    for page in (p,q):page.add_script_tag(content=script)
+    a='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    b='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    p.evaluate("id=>FFMenuMetrics.confirmOrder(id)",a)
+    q.evaluate("id=>FFMenuMetrics.confirmOrder(id)",b)
+    key=lambda id:'ff_menu_metrics_pending_v1:confirmed_order:'+id
+    for id in (legacy,a,b):
+        assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
+    assert p.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')===null")
+    # One tab acknowledges its own event while another has an offline event.
+    p.evaluate("allowEvents=true")
+    p.evaluate("id=>FFMenuMetrics.confirmOrder(id)",a)
+    p.wait_for_function("k=>localStorage.getItem(k)===null",arg=key(a))
+    # Success triggers a flush and may deliver the other pending events, but
+    # they may only disappear after an acknowledgement, never an array overwrite.
+    p.wait_for_function("ids=>ids.every(id=>events.some(e=>e.p_event_id===id))",arg=[legacy,a,b])
+    p.wait_for_function("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===0")
+    assert p.evaluate("events.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
+    print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
+    context.close();browser.close()
