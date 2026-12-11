@@ -149,11 +149,11 @@ with sync_playwright() as pw:
     fixtures="""
         window.FF_PUBLIC_KEY='synthetic';
         window.FF_API='https://metrics-tabs.invalid/ff_public_menu_live';
-        window.allowEvents=false;window.events=[];
+        window.allowEvents=false;window.allowedEvent=null;window.events=[];
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
                 const value=JSON.parse(options.body);events.push(value);
-                if(!allowEvents)throw Error('offline fixture');
+                if(!allowEvents&&value.p_event_id!==allowedEvent)throw Error('offline fixture');
                 return {ok:true};
             }
             return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
@@ -174,12 +174,14 @@ with sync_playwright() as pw:
         assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
     assert p.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')===null")
     # One tab acknowledges its own event while another has an offline event.
-    p.evaluate("allowEvents=true")
+    p.evaluate("id=>allowedEvent=id",a)
     p.evaluate("id=>FFMenuMetrics.confirmOrder(id)",a)
     p.wait_for_function("k=>localStorage.getItem(k)===null",arg=key(a))
-    # Success triggers a flush and may deliver the other pending events, but
-    # they may only disappear after an acknowledgement, never an array overwrite.
+    # Even if a flush attempts other queued entries, the rejected events remain.
     p.wait_for_function("ids=>ids.every(id=>events.some(e=>e.p_event_id===id))",arg=[legacy,a,b])
+    assert p.evaluate("k=>localStorage.getItem(k)!==null",key(legacy))
+    assert p.evaluate("k=>localStorage.getItem(k)!==null",key(b))
+    p.evaluate("allowEvents=true;window.dispatchEvent(new Event('online'))")
     p.wait_for_function("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===0")
     assert p.evaluate("events.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
     print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
