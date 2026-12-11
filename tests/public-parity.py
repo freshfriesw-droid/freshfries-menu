@@ -1,9 +1,20 @@
 """Read-only deployment parity; compare actual hosted bytes to checked-out release."""
-import hashlib, re, time, urllib.request, urllib.parse
+import argparse, hashlib, re, time, urllib.request, urllib.parse
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
-origin='https://menu.freshfriesz.com/'
+parser=argparse.ArgumentParser(description='Read-only exact static release parity')
+parser.add_argument('--preview',action='store_true',help='Read only the fixed development branch preview, never the public customer domain')
+args=parser.parse_args()
+origin='https://chatgpt-f5-menu-counter-evid.freshfries-menu.pages.dev/' if args.preview else 'https://menu.freshfriesz.com/'
+expected_host=urllib.parse.urlsplit(origin).netloc
+class SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        target=urllib.parse.urlsplit(newurl)
+        if target.scheme!='https' or target.netloc!=expected_host:
+            raise ValueError('unexpected redirect destination')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+opener=urllib.request.build_opener(SameHostRedirect())
 source=(root/'index.html').read_bytes()
 beacon=re.compile(rb'<script type="module" src="https://static\.cloudflareinsights\.com/beacon\.min\.js/v[0-9a-f]+" integrity="sha512-[A-Za-z0-9+/=]+" data-cf-beacon=\'\{[^<>\r\n]*\}\' crossorigin="anonymous"></script>\n(?=</body>\s*</html>\s*\Z)')
 paths=re.findall(rb'<script\b[^>]+src="(\./[^"]+\.js(?:\?[^"]*)?)"',source)
@@ -31,9 +42,9 @@ for attempt in range(12):
         url=urllib.parse.urljoin(origin,path)
         try:
             req=urllib.request.Request(url,headers={'User-Agent':'FF360 release parity QA','Cache-Control':'no-cache','Pragma':'no-cache'})
-            with urllib.request.urlopen(req,timeout=15) as response:
+            with opener.open(req,timeout=15) as response:
                 assert response.status==200
-                assert urllib.parse.urlsplit(response.url).netloc=='menu.freshfriesz.com'
+                assert urllib.parse.urlsplit(response.url).scheme=='https' and urllib.parse.urlsplit(response.url).netloc==expected_host
                 if path.startswith('assets/menu-dishes/') or path in brand_assets:
                     directives={v.strip().lower() for h in response.headers.get_all('Cache-Control',[]) for v in h.split(',')}
                     assert {'public','max-age=31536000','immutable'}<=directives
@@ -47,7 +58,7 @@ for attempt in range(12):
             failures.append(path or '/')
             print('Mismatch/unavailable',attempt+1,path or '/',type(exc).__name__,flush=True)
     if not failures:
-        print('PASS exact published menu HTML, all four local JS assets, dish images and brand assets',flush=True)
+        print('PASS exact '+('development preview' if args.preview else 'published menu')+' HTML, all four local JS assets, dish images and brand assets',flush=True)
         break
     if attempt==11:
         raise AssertionError('Deployment not verified: '+', '.join(failures))
