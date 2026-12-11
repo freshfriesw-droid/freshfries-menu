@@ -18,23 +18,77 @@
   const validId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const id=()=>globalThis.crypto?.randomUUID?.()||null;
   const valid=e=>e&&['visit','confirmed_order'].includes(e.kind)&&validId(e.id);
-  let queue=[];try{const q=JSON.parse(localStorage.getItem(queueKey)||'[]');if(Array.isArray(q))queue=q.filter(valid).slice(-100);}catch{}
-  const save=()=>{try{localStorage.setItem(queueKey,JSON.stringify(queue));}catch{}};
+  // A single rewritten array loses pending events when two tabs hold different
+  // snapshots. Keep each existing anonymous event in its own storage entry.
+  // Only unacknowledged events are retained; storage remains best effort.
+  const prefix=queueKey+':',limit=100;
+  const eventKey=e=>e.kind+':'+e.id;
+  const storageKey=e=>prefix+eventKey(e);
+  const queue=new Map();
+  function remember(e,created=Date.now()){
+    if(!valid(e))return;
+    const k=eventKey(e);
+    if(!queue.has(k))queue.set(k,{kind:e.kind,id:e.id,created});
+  }
+  function persist(e){
+    try{
+      const key=storageKey(e);
+      if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(e));
+      return true;
+    }catch{return false}
+  }
+  function migrateLegacy(){
+    try{
+      const raw=localStorage.getItem(queueKey);
+      if(raw===null)return;
+      const old=JSON.parse(raw);
+      if(!Array.isArray(old))return;
+      let copied=true;const now=Date.now();
+      for(const [i,e] of old.filter(valid).slice(-limit).entries()){
+        remember(e,now-limit+i);
+        if(!persist(queue.get(eventKey(e))))copied=false;
+      }
+      // Leave the legacy value untouched if a copy failed or another tab
+      // replaced it. Duplicate replay is already handled by the same RPC ID.
+      if(copied&&localStorage.getItem(queueKey)===raw)localStorage.removeItem(queueKey);
+    }catch{}
+  }
+  function pending(){
+    migrateLegacy();
+    try{
+      const keys=Object.keys(localStorage).filter(k=>k.startsWith(prefix));
+      for(const k of keys){
+        const raw=localStorage.getItem(k);if(raw===null)continue;
+        let e;try{e=JSON.parse(raw)}catch{continue}
+        if(valid(e)&&storageKey(e)===k&&Number.isSafeInteger(e.created)&&e.created>=0)remember(e,e.created);
+      }
+    }catch{}
+    const rows=[...queue.values()].sort((a,b)=>a.created-b.created||eventKey(a).localeCompare(eventKey(b)));
+    for(const e of rows.slice(0,Math.max(0,rows.length-limit))){
+      queue.delete(eventKey(e));try{localStorage.removeItem(storageKey(e))}catch{}
+    }
+    return rows.slice(-limit);
+  }
+  function acknowledge(e){
+    queue.delete(eventKey(e));
+    try{localStorage.removeItem(storageKey(e))}catch{}
+  }
+  pending();
   const rpc=async(name,body)=>{const options={method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',keepalive:name==='ff_menu_count_event'};if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(6000);const r=await fetch(FF_API.replace(/ff_public_menu_live$/,name),options);if(!r.ok)throw Error('metric RPC');return r;};
   const inFlight=new Map();
   function sendEvent(e){
-    const k=e.kind+':'+e.id;
+    const k=eventKey(e);
     if(inFlight.has(k))return inFlight.get(k);
-    const task=rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id}).then(()=>{queue=queue.filter(q=>q.kind!==e.kind||q.id!==e.id);save();}).finally(()=>inFlight.delete(k));
+    const task=rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id}).then(()=>acknowledge(e)).finally(()=>inFlight.delete(k));
     inFlight.set(k,task);return task;
   }
-  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;if(!queue.some(q=>q.kind===kind&&q.id===eventId)){queue.push(e);queue=queue.slice(-100);save();}void sendEvent(e).then(()=>flush(),()=>{});};
+  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void sendEvent(e).then(()=>flush(),()=>{});};
   let busy=false,again=false,hasSnapshot=false;
   const counterStatus=document.getElementById('ffCounterStatus');
   async function flush(){
     if(busy){again=true;return;}busy=true;
     try{
-      await Promise.allSettled([...queue].map(sendEvent));
+      await Promise.allSettled(pending().map(sendEvent));
       const data=await (await rpc('ff_menu_read_counters',{})).json();
       const fields=[['visit','ffVisitCount'],['confirmed_order','ffConfirmedCount']];
       if(!fields.every(([key])=>Number.isSafeInteger(data?.[key])&&data[key]>=0))throw Error('invalid counter snapshot');
