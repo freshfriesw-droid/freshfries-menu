@@ -50,18 +50,36 @@ print('PASS Chromium decoded each approved asset on root, integration query and 
 # Route interception above deliberately disables the browser HTTP cache.
 # Exercise an actual loopback HTTP server instead, with no route interception.
 # Apply only the exact header entries checked into the Pages asset directory.
+import gzip
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlsplit
 header_text=(root/'_headers').read_text(encoding='utf-8')
-header_rows=re.findall(r'^(/assets/menu-dishes/[a-f0-9]{40}\.jpg)\n  Cache-Control: (public, max-age=31536000, immutable)$',header_text,re.M)
+header_rows=re.findall(r'^(/assets/(?:menu-dishes/[a-f0-9]{40}\.jpg|brand-static/[a-f0-9]{40}\.(?:png|mp4)))\n  Cache-Control: (public, max-age=31536000, immutable)$',header_text,re.M)
+brand_paths={
+    '/assets/brand-static/9ba2fd6a67aea9de5392cfb9769ba6452fdcfc9b.png':'assets/ff-logo-v1.1-web-1024.png',
+    '/assets/brand-static/e3c33cfc65d1ef8d49a4b41be415cf4881099287.mp4':'brand/logo-loop.mp4',
+}
+for path, original in brand_paths.items():
+    data=(root/path.lstrip('/')).read_bytes()
+    assert data==subprocess.check_output(['git','show','1ce14d3417f2eadbe28eb97f9873a2f465967c6f:'+original],cwd=root),path
+    assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==Path(path).stem,path
+assert './assets/brand-static/9ba2fd6a67aea9de5392cfb9769ba6452fdcfc9b.png' in source
+assert './assets/brand-static/e3c33cfc65d1ef8d49a4b41be415cf4881099287.mp4' in (root/'brand-motion.js').read_text(encoding='utf-8')
+print('PASS exact approved static logo and animation bytes, content-addressed',flush=True)
 cache_headers=dict(header_rows)
 expected_paths={'/'+rel.removeprefix('./') for rel in new.values()}
-assert len(header_rows)==len(cache_headers)==len(expected_paths)
-assert set(cache_headers)==expected_paths
+assert len(header_rows)==len(cache_headers)==len(expected_paths)+len(brand_paths)
+assert set(cache_headers)==expected_paths|set(brand_paths)
 assert header_text=='\n\n'.join(path+'\n  Cache-Control: '+cache_headers[path] for path in sorted(cache_headers))+'\n'
 requests=Counter()
+transferred=Counter()
+static_scripts={
+    '/'+p.removeprefix('./').split('?')[0]
+    for p in re.findall(r'<script\b[^>]+src="(\./[^"]+\.js(?:\?[^"]*)?)"',source)
+}
+assert len(static_scripts)==4
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
@@ -69,17 +87,27 @@ class Fixture(BaseHTTPRequestHandler):
         if path in cache_headers:
             requests[path]+=1
             body=(root/path.lstrip('/')).read_bytes()
-            mime='image/jpeg'
+            mime='image/jpeg' if path.endswith('.jpg') else 'image/png' if path.endswith('.png') else 'video/mp4'
             cache=cache_headers[path]
         elif path=='/':
             body=b'<!doctype html><meta charset="utf-8"><body></body>'
             mime='text/html; charset=utf-8'
             cache='no-store'
+        elif path=='/index.html' or path in static_scripts:
+            body=(root/path.lstrip('/')).read_bytes()
+            mime='text/html; charset=utf-8' if path.endswith('.html') else 'application/javascript'
+            cache='no-store'
         else:
             self.send_error(404);return
+        # Conservative local model: do not cache the HTML or four mutable scripts.
+        # gzip models a compressed static response; actual provider headers may differ.
+        compressed=path=='/index.html' or path in static_scripts
+        if compressed:body=gzip.compress(body,mtime=0)
+        transferred[path]+=len(body)
         self.send_response(200)
         self.send_header('Content-Type',mime)
         self.send_header('Cache-Control',cache)
+        if compressed:self.send_header('Content-Encoding','gzip')
         self.send_header('Content-Length',str(len(body)))
         self.end_headers();self.wfile.write(body)
 server=ThreadingHTTPServer(('127.0.0.1',0),Fixture)
@@ -100,7 +128,37 @@ try:
         cold=requests.copy()
         visit('warm')
         assert requests==cold,('warm visit re-requested immutable JPEGs',requests-cold)
-        print(f'PASS local HTTP cache: cold JPEG body bytes={cold_bytes}; warm JPEG body bytes=0; 26 exact rules; no claim about total published page transfer',flush=True)
+        print(f'PASS local HTTP cache: cold JPEG body bytes={cold_bytes}; warm JPEG body bytes=0; 26 exact JPEG rules',flush=True)
+        context.close()
+        # Separate complete first-party static inventory, with a fresh cache.
+        # Fetch (do not execute) real HTML/scripts and complete media resources.
+        # No navigation to the application, API call, order event or CDN request.
+        requests.clear();transferred.clear()
+        context=browser.new_context(service_workers='block')
+        page=context.new_page()
+        page.goto(origin+'/?inventory=fixture')
+        inventory=sorted(expected_paths|set(brand_paths)|static_scripts|{'/index.html'})
+        def measure():
+            sizes=page.evaluate("""async paths=>Promise.all(paths.map(async path=>{
+                const r=await fetch(path);if(!r.ok)throw Error('static fixture unavailable');
+                return [path,(await r.arrayBuffer()).byteLength];
+            }))""",inventory)
+            assert dict(sizes)=={path:(root/path.lstrip('/')).stat().st_size for path in inventory}
+        before=transferred.copy()
+        measure()
+        cold=transferred-before
+        assert set(cold)==set(inventory) and all(v>0 for v in cold.values())
+        before=transferred.copy()
+        # A second document in the same browser context reuses the HTTP cache.
+        page.goto(origin+'/?inventory=warm')
+        measure()
+        warm=transferred-before
+        assert all(warm[path]==0 for path in expected_paths|set(brand_paths)),warm
+        mutable={'/index.html'}|static_scripts
+        assert all(warm[path]>0 for path in mutable)
+        total=sum(warm[path] for path in inventory)
+        print(f'PASS local first-party static inventory: cold encoded body bytes={sum(cold.values())}; warm encoded body bytes={total}; cached 26 JPEGs, PNG and complete MP4; HTML and mutable JS re-fetched',flush=True)
+        print('OBSERVATION local static payload below 100000 bytes='+str(total<100000)+'; excludes CDN, API, response headers, actual playback range requests and published delivery',flush=True)
         context.close();browser.close()
 finally:
     server.shutdown();server.server_close();thread.join(timeout=3)

@@ -20,6 +20,11 @@ assert images
 for raw in images:
     path=raw.decode().removeprefix('./')
     checks.append((path,(root/path).read_bytes(),False))
+brand_assets=('assets/brand-static/9ba2fd6a67aea9de5392cfb9769ba6452fdcfc9b.png','assets/brand-static/e3c33cfc65d1ef8d49a4b41be415cf4881099287.mp4')
+assert ('./'+brand_assets[0]).encode() in source
+assert ('./'+brand_assets[1]).encode() in (root/'brand-motion.js').read_bytes()
+for path in brand_assets:
+    checks.append((path,(root/path).read_bytes(),False))
 for attempt in range(12):
     failures=[]
     for path, expected, html in checks:
@@ -29,7 +34,7 @@ for attempt in range(12):
             with urllib.request.urlopen(req,timeout=15) as response:
                 assert response.status==200
                 assert urllib.parse.urlsplit(response.url).netloc=='menu.freshfriesz.com'
-                if path.startswith('assets/menu-dishes/'):
+                if path.startswith('assets/menu-dishes/') or path in brand_assets:
                     directives={v.strip().lower() for h in response.headers.get_all('Cache-Control',[]) for v in h.split(',')}
                     assert {'public','max-age=31536000','immutable'}<=directives
                     assert not directives.intersection({'no-cache','no-store','private','must-revalidate'})
@@ -42,7 +47,7 @@ for attempt in range(12):
             failures.append(path or '/')
             print('Mismatch/unavailable',attempt+1,path or '/',type(exc).__name__,flush=True)
     if not failures:
-        print('PASS exact published menu HTML, all four local JS assets and dish images',flush=True)
+        print('PASS exact published menu HTML, all four local JS assets, dish images and brand assets',flush=True)
         break
     if attempt==11:
         raise AssertionError('Deployment not verified: '+', '.join(failures))
