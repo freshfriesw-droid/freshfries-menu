@@ -2221,6 +2221,7 @@
     const FF_API = 'https://bnlwciukxfpsmdbjhclr.supabase.co/rest/v1/rpc/ff_public_menu_live';
     const FF_PUBLIC_KEY = 'sb_publishable_g7KPUEZVmCw9zwoG2YQp0w_bfcErTgm';
     let ffSyncedAt = 0, ffSyncPending = false;
+    let ffRevisionGeneration=0,ffRevisionApplied=0,ffRevisionBusy=false,ffRevisionFailures=0,ffRevisionRetryAt=0;
     const ffBaseIds = Object.keys(KNOWLEDGE_CATALOG);
     const ffRuleIds = Object.keys(MEAL_ADDON_RULES).filter(k=>!k.includes('~'));
     const ffSafeText = v => v == null || (typeof v==='string' && v.length<=2000 && !/[<>&"']/.test(v));
@@ -2407,17 +2408,18 @@
       if(ffSyncPending)return false;
       if(ffDialogOpen(true))return false;
       ffSyncPending=true;
-      const requestStart=performance.now();
+      const requestStart=performance.now(),generation=ffRevisionGeneration;
       ffSetStatus('جارٍ التحقق من المنيو المعتمد…');
       try{
         const resp=await fetch(FF_API,{method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:'{}',cache:'no-store',signal:AbortSignal.timeout(9000)});
         if(!resp.ok)throw Error('HTTP '+resp.status);
         const data=await resp.json();
+        if(generation!==ffRevisionGeneration){ffSyncedAt=0;ffSetStatus('تغير مرجع المنيو؛ جارٍ التحقق من أحدث نسخة');return false;}
         if(ffDialogOpen(true)){ffSetStatus('سيتم التحديث بعد إغلاق نافذة التخصيص');return false;}
-        ffApply(data,requestStart);ffSyncedAt=Date.now();
+        ffApply(data,requestStart);ffSyncedAt=Date.now();ffRevisionApplied=generation;ffRevisionFailures=0;ffRevisionRetryAt=0;
         ffSetStatus('المنيو متصل • آخر تحقق '+new Date(ffSyncedAt).toLocaleTimeString('ar-YE',{hour:'2-digit',minute:'2-digit'}));
         return true;
-      }catch(e){ffSyncedAt=0;ffSetStatus('تعذر تحديث البيانات • نسخة للعرض فقط، أعد المحاولة قبل إرسال الطلب');return false;}
+      }catch(e){ffSyncedAt=0;if(generation===ffRevisionGeneration&&ffRevisionApplied!==generation){ffRevisionFailures=Math.min(ffRevisionFailures+1,5);ffRevisionRetryAt=performance.now()+Math.min(30000,1000*2**ffRevisionFailures);}ffSetStatus('تعذر تحديث البيانات • نسخة للعرض فقط، أعد المحاولة قبل إرسال الطلب');return false;}
       finally{ffSyncPending=false;}
     }
     function ffOrderReady(){
@@ -2440,12 +2442,11 @@
 
     // Public realtime signal contains only a revision number/time, not private source rows.
     // Re-read the approved RPC and retain the existing cart validation and polling fallback.
-    let ffRevisionGeneration=0,ffRevisionApplied=0,ffRevisionBusy=false;
     function ffRevisionChanged(){ffRevisionGeneration++;ffSyncedAt=0;void ffApplyRevision();}
     async function ffApplyRevision(){
-      if(ffRevisionBusy||ffRevisionApplied===ffRevisionGeneration||document.hidden||ffDialogOpen(true)||ffSyncPending)return;
-      const generation=ffRevisionGeneration;ffRevisionBusy=true;
-      try{if(await ffRefresh())ffRevisionApplied=generation;}finally{ffRevisionBusy=false;}
+      if(ffRevisionBusy||ffRevisionApplied===ffRevisionGeneration||document.hidden||ffDialogOpen(true)||ffSyncPending||performance.now()<ffRevisionRetryAt)return;
+      ffRevisionBusy=true;
+      try{await ffRefresh();}finally{ffRevisionBusy=false;}
     }
     setInterval(()=>{if(ffRevisionApplied!==ffRevisionGeneration)void ffApplyRevision();},1000);
     try{

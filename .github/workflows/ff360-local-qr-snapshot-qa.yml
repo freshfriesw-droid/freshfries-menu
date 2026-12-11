@@ -20,6 +20,7 @@ jobs:
       - name: Check exact local QR source in offline Chromium
         run: |
           node --check order-details.js
+          node --test tests/menu-revision-readback.test.mjs
           python tests/local-qr-snapshot-qa.py
           python tests/dish-assets-qa.py
   public-parity:
