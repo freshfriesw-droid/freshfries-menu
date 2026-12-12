@@ -105,7 +105,14 @@ try:
                 details=page.evaluate("""()=>{const v=document.querySelector('video');return {mp4:v.canPlayType('video/mp4'),h264:v.canPlayType('video/mp4; codecs="avc1.42E01E"'),error:v.error?.code,network:v.networkState,ready:v.readyState}}""")
                 print("BLOCKED preview video diagnostic "+json.dumps({"browser":Path(chrome).name,"media":details,"network_failures":media_failures,"responses":list(records[label].values())},sort_keys=True),flush=True)
                 raise
-            page.wait_for_function("(()=>{const v=document.querySelector('video');return v.readyState>=2&&v.currentTime>0.05&&v.videoWidth>0})()",timeout=20000)
+            # CDP evaluate works with the strict no-script CSP. Playwright's
+            # wait_for_function uses in-page eval and is intentionally blocked.
+            for _ in range(200):
+                if page.evaluate("()=>{const v=document.querySelector('video');return v.readyState>=2&&v.currentTime>0.05&&v.videoWidth>0}"):
+                    break
+                page.wait_for_timeout(100)
+            else:
+                raise AssertionError("preview video did not advance in bounded playback observation")
             # Observe actual loop playback until the first second or full short clip.
             page.wait_for_timeout(1100)
             media=page.evaluate("""()=>{const v=document.querySelector('video');v.pause();return {duration:v.duration,width:v.videoWidth,height:v.videoHeight,bufferedEnd:v.buffered.length?v.buffered.end(v.buffered.length-1):0}}""")
