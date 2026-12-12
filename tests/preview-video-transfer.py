@@ -42,7 +42,7 @@ thread=Thread(target=server.serve_forever,daemon=True);thread.start()
 local="http://127.0.0.1:"+str(server.server_port)
 try:
     with sync_playwright() as pw:
-        chrome=shutil.which("chromium") or shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+        chrome=shutil.which("google-chrome-stable") or shutil.which("google-chrome") or shutil.which("chromium")
         assert chrome,"browser unavailable"
         browser=pw.chromium.launch(executable_path=chrome,headless=True,args=[
             "--no-sandbox","--disable-background-networking","--autoplay-policy=no-user-gesture-required",
@@ -50,6 +50,7 @@ try:
         ])
         context=browser.new_context(service_workers="block")
         page=context.new_page()
+        print("Browser media diagnostic: "+Path(chrome).name,flush=True)
         cdp=context.new_cdp_session(page)
         cdp.send("Network.enable")
         cdp.send("Network.setCacheDisabled",{"cacheDisabled":False})
@@ -57,6 +58,7 @@ try:
         records=defaultdict(dict)
         owner={}
         unexpected=[]
+        media_failures=[]
         def request(event):
             request=event["request"]
             url=request["url"]
@@ -89,14 +91,20 @@ try:
             if key in owner:records[owner[key]][key]["finished_encoded"]=event.get("encodedDataLength",0)
         def failed(event):
             key=event["requestId"]
-            if key in owner:records[owner[key]][key]["failed"]=True
+            if key in owner:
+                records[owner[key]][key]["failed"]=True
+                media_failures.append({"visit":owner[key],"error":event.get("errorText"),"blocked_reason":event.get("blockedReason")})
         for name,fn in [("requestWillBeSent",request),("responseReceived",response),("requestServedFromCache",cached),
                         ("dataReceived",data),("loadingFinished",done),("loadingFailed",failed)]:
             cdp.on("Network."+name,fn)
         def visit(label):
-            nonlocal_placeholder=None  # label is captured by the outer module variable
             page.goto(local+"/"+label,wait_until="domcontentloaded")
-            page.evaluate("async()=>{const v=document.querySelector('video');v.muted=true;await v.play();}")
+            try:
+                page.evaluate("async()=>{const v=document.querySelector('video');v.muted=true;await v.play();}")
+            except Exception:
+                details=page.evaluate("""()=>{const v=document.querySelector('video');return {mp4:v.canPlayType('video/mp4'),h264:v.canPlayType('video/mp4; codecs="avc1.42E01E"'),error:v.error?.code,network:v.networkState,ready:v.readyState}}""")
+                print("BLOCKED preview video diagnostic "+json.dumps({"browser":Path(chrome).name,"media":details,"network_failures":media_failures,"responses":list(records[label].values())},sort_keys=True),flush=True)
+                raise
             page.wait_for_function("(()=>{const v=document.querySelector('video');return v.readyState>=2&&v.currentTime>0.05&&v.videoWidth>0})()",timeout=20000)
             # Observe actual loop playback until the first second or full short clip.
             page.wait_for_timeout(1100)
