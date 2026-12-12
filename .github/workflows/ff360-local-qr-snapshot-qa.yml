@@ -49,3 +49,5 @@ jobs:
           command -v chromium || command -v google-chrome
       - name: Observe actual preview MP4 range transfer and cache (no menu execution)
         run: python tests/preview-video-transfer.py
+      - name: Observe complete preview browsing under read-only transport boundary
+        run: python tests/preview-readonly-transfer.py
