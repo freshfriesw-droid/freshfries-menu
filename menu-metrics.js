@@ -75,28 +75,42 @@
   }
   pending();
   const rpc=async(name,body)=>{const options={method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',keepalive:name==='ff_menu_count_event'};if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(6000);const r=await fetch(FF_API.replace(/ff_public_menu_live$/,name),options);if(!r.ok)throw Error('metric RPC');return r;};
-  const inFlight=new Map();
-  function sendEvent(e){
-    const k=eventKey(e);
-    if(inFlight.has(k))return inFlight.get(k);
-    const task=rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id}).then(()=>acknowledge(e)).finally(()=>inFlight.delete(k));
-    inFlight.set(k,task);return task;
-  }
-  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void sendEvent(e).then(()=>flush(),()=>{});};
+  // One bounded drain per tab; no parallel fan-out or autonomous retry timer.
+  // Failures retain the original anonymous IDs. Repeated UI/network events
+  // cannot bypass the monotonic backoff. Counter reads remain independent.
+  const batchLimit=8;
+  let writeFailures=0,writeRetryAt=0,readFailures=0,readRetryAt=0;
+  const retryDelay=n=>Math.min(60000,2000*2**Math.min(n-1,5));
+  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
   let busy=false,again=false,hasSnapshot=false;
+  async function drain(){
+    if(performance.now()<writeRetryAt||document.hidden)return;
+    for(const e of pending().slice(0,batchLimit)){
+      if(document.hidden)return;
+      try{
+        await rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id});
+        acknowledge(e);writeFailures=0;writeRetryAt=0;
+      }catch{
+        writeFailures=Math.min(writeFailures+1,6);
+        writeRetryAt=performance.now()+retryDelay(writeFailures);
+        return;
+      }
+    }
+  }
   const counterStatus=document.getElementById('ffCounterStatus');
   async function flush(){
     if(busy){again=true;return;}busy=true;
     try{
-      await Promise.allSettled(pending().map(sendEvent));
+      await drain();
+      if(document.hidden||performance.now()<readRetryAt)return;
       const data=await (await rpc('ff_menu_read_counters',{})).json();
       const fields=[['visit','ffVisitCount'],['confirmed_order','ffConfirmedCount']];
       if(!fields.every(([key])=>Number.isSafeInteger(data?.[key])&&data[key]>=0))throw Error('invalid counter snapshot');
       const fmt=new Intl.NumberFormat('en-US');
       for(const [key,element] of fields)document.getElementById(element).textContent=fmt.format(data[key]);
-      hasSnapshot=true;
+      hasSnapshot=true;readFailures=0;readRetryAt=0;
       counterStatus.textContent='آخر قراءة ناجحة: '+new Intl.DateTimeFormat('ar-YE',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date());
-    }catch{counterStatus.textContent=hasSnapshot?'تعذر التحديث؛ تظهر آخر قراءة ناجحة.':'العدادات غير متاحة حاليًا.';}finally{busy=false;if(again){again=false;void flush();}}
+    }catch{readFailures=Math.min(readFailures+1,6);readRetryAt=performance.now()+retryDelay(readFailures);counterStatus.textContent=hasSnapshot?'تعذر التحديث؛ تظهر آخر قراءة ناجحة.':'العدادات غير متاحة حاليًا.';}finally{busy=false;if(again){again=false;void flush();}}
   }
   const toggle=document.getElementById('ffCounterToggle'),panel=document.getElementById('ffCounterPanel');
   toggle.addEventListener('click',()=>{const open=toggle.getAttribute('aria-expanded')!=='true';toggle.setAttribute('aria-expanded',String(open));panel.classList.toggle('hidden',!open);if(open)flush();});

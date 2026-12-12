@@ -103,6 +103,7 @@ with sync_playwright() as pw:
         window.FF_PUBLIC_KEY='synthetic';
         window.FF_API='https://metrics-fixture.invalid/ff_public_menu_live';
         window.counterFixture={visit:12,confirmed_order:3};
+        window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
         window.counterFailure=false;window.eventCalls=[];
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
@@ -124,10 +125,10 @@ with sync_playwright() as pw:
     p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('تعذر التحديث')")
     assert p.locator('#ffVisitCount').inner_text()=='12'
     assert p.locator('#ffConfirmedCount').inner_text()=='3'
-    p.evaluate("counterFailure=true;window.dispatchEvent(new Event('online'))")
+    p.evaluate("clock+=60000;counterFailure=true;window.dispatchEvent(new Event('online'))")
     p.wait_for_timeout(100)
     assert 'تعذر التحديث' in p.locator('#ffCounterStatus').inner_text()
-    p.evaluate("counterFailure=false;counterFixture={visit:0,confirmed_order:0};window.dispatchEvent(new Event('online'))")
+    p.evaluate("clock+=60000;counterFailure=false;counterFixture={visit:0,confirmed_order:0};window.dispatchEvent(new Event('online'))")
     p.wait_for_function("document.getElementById('ffVisitCount').textContent==='0'")
     assert p.locator('#ffConfirmedCount').inner_text()=='0'
     assert p.evaluate("eventCalls.length")==1
@@ -150,6 +151,7 @@ with sync_playwright() as pw:
         window.FF_PUBLIC_KEY='synthetic';
         window.FF_API='https://metrics-tabs.invalid/ff_public_menu_live';
         window.allowEvents=false;window.allowedEvent=null;window.events=[];
+        window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
                 const value=JSON.parse(options.body);events.push(value);
@@ -173,16 +175,70 @@ with sync_playwright() as pw:
     for id in (legacy,a,b):
         assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
     assert p.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')===null")
-    # One tab acknowledges its own event while another has an offline event.
-    p.evaluate("id=>allowedEvent=id",a)
-    p.evaluate("id=>FFMenuMetrics.confirmOrder(id)",a)
-    p.wait_for_function("k=>localStorage.getItem(k)===null",arg=key(a))
-    # Even if a flush attempts other queued entries, the rejected events remain.
-    p.wait_for_function("ids=>ids.every(id=>events.some(e=>e.p_event_id===id))",arg=[legacy,a,b])
-    assert p.evaluate("k=>localStorage.getItem(k)!==null",key(legacy))
-    assert p.evaluate("k=>localStorage.getItem(k)!==null",key(b))
-    p.evaluate("allowEvents=true;window.dispatchEvent(new Event('online'))")
+    # Repeated enqueue and UI events during failure backoff cannot re-send.
+    p.wait_for_function("events.length>0")
+    p.wait_for_timeout(100)
+    initial=p.evaluate("events.length")
+    p.evaluate("id=>{for(let i=0;i<20;i++){FFMenuMetrics.confirmOrder(id);window.dispatchEvent(new Event('online'))}}",a)
+    p.wait_for_timeout(150)
+    assert p.evaluate("events.length")==initial
+    for id in (legacy,a,b):
+        assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
+    # Retry after cooldown; only successful acknowledgements are removed.
+    p.evaluate("clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
     p.wait_for_function("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===0")
     assert p.evaluate("events.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
     print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
+    context.close();browser.close()
+
+
+# Bounded sequential event drain and backoff, exact production script, no network.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    origin='https://metrics-drain.invalid/'
+    context.route('**/*',lambda r:r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url==origin else r.abort())
+    p=context.new_page();p.goto(origin)
+    p.add_script_tag(content="""
+      window.FF_PUBLIC_KEY='synthetic';window.FF_API='https://metrics-drain.invalid/ff_public_menu_live';
+      window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
+      window.eventCalls=[];window.concurrent=0;window.maxConcurrent=0;window.rejectEvents=true;window.reads=0;
+      const prefix='ff_menu_metrics_pending_v1:confirmed_order:';
+      for(let i=0;i<30;i++){let id='aaaa0000-0000-4000-8000-'+String(i).padStart(12,'0');localStorage.setItem(prefix+id,JSON.stringify({kind:'confirmed_order',id,created:i}));}
+      window.fetch=async(url,options)=>{
+        if(url.endsWith('ff_menu_count_event')){
+          const e=JSON.parse(options.body);eventCalls.push(e);concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
+          await new Promise(r=>setTimeout(r,10));concurrent--;
+          if(rejectEvents)return {ok:false};return {ok:true};
+        }
+        reads++;return {ok:true,json:async()=>({visit:1,confirmed_order:2})};
+      };
+    """)
+    p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
+    p.wait_for_function("reads===1&&concurrent===0")
+    assert p.evaluate("eventCalls.length")==1
+    p.evaluate("for(let i=0;i<40;i++)window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(150)
+    assert p.evaluate("eventCalls.length")==1
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==31
+    p.evaluate("clock=1999;window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(100);assert p.evaluate("eventCalls.length")==1
+    p.evaluate("clock=2000;rejectEvents=false;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("eventCalls.length===9&&concurrent===0")
+    p.wait_for_timeout(100)
+    assert p.evaluate("eventCalls.length")==9
+    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[1].p_event_id")
+    assert p.evaluate("maxConcurrent")==1
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==23
+    # Each further existing trigger can drain one bounded batch, never invent IDs.
+    for remaining in (15,7,0):
+        p.evaluate("clock+=60000;window.dispatchEvent(new Event('online'))")
+        p.wait_for_function("n=>Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===n",arg=remaining)
+        p.wait_for_timeout(100)
+    assert p.evaluate("maxConcurrent")==1
+    assert p.evaluate("eventCalls.length")==32
+    assert p.evaluate("new Set(eventCalls.map(x=>x.p_event_id)).size")==31
+    assert p.evaluate("eventCalls.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
+    print('PASS bounded sequential activity drain, monotonic cooldown, same-ID retry and acknowledged-only removal',flush=True)
     context.close();browser.close()
