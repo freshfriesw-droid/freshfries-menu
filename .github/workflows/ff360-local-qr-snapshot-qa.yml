@@ -43,3 +43,9 @@ jobs:
           persist-credentials: false
       - name: Compare fixed development branch preview to exact checked-out static source
         run: python tests/public-parity.py --preview
+      - name: Install pinned browser test dependency
+        run: |
+          python -m pip install playwright==1.57.0
+          command -v chromium || command -v google-chrome
+      - name: Observe actual preview MP4 range transfer and cache (no menu execution)
+        run: python tests/preview-video-transfer.py
