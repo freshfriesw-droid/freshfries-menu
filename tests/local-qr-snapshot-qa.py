@@ -89,3 +89,165 @@ with sync_playwright() as pw:
         print(f'PASS {width} successful QR counted once; cashier decode never counts',flush=True)
         context.close()
     browser.close()
+
+
+# Exact menu counter module, with synthetic RPC responses and no external network.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    context.route('**/*',lambda r: r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url=='https://metrics-fixture.invalid/' else r.abort())
+    p=context.new_page()
+    p.goto('https://metrics-fixture.invalid/')
+    p.add_script_tag(content="""
+        window.FF_PUBLIC_KEY='synthetic';
+        window.FF_API='https://metrics-fixture.invalid/ff_public_menu_live';
+        window.counterFixture={visit:12,confirmed_order:3};
+        window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
+        window.counterFailure=false;window.eventCalls=[];
+        window.fetch=async (url,options)=>{
+            if(url.endsWith('ff_menu_count_event')){
+                eventCalls.push(JSON.parse(options.body));
+                return {ok:true};
+            }
+            if(counterFailure)throw Error('synthetic unavailable');
+            return {ok:true,json:async()=>counterFixture};
+        };
+    """)
+    p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='12'")
+    p.locator('#ffCounterToggle').click()
+    p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('آخر قراءة ناجحة:')")
+    assert p.locator('#ffConfirmedCount').inner_text()=='3'
+    assert 'مرات بدء الطلب' in p.locator('#ffCounterPanel').inner_text()
+    assert 'ليس مؤشرًا للمبيعات' in p.locator('#ffCounterPanel').inner_text()
+    p.evaluate("counterFixture={visit:99,confirmed_order:-1};window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('تعذر التحديث')")
+    assert p.locator('#ffVisitCount').inner_text()=='12'
+    assert p.locator('#ffConfirmedCount').inner_text()=='3'
+    p.evaluate("clock+=60000;counterFailure=true;window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(100)
+    assert 'تعذر التحديث' in p.locator('#ffCounterStatus').inner_text()
+    p.evaluate("clock+=60000;counterFailure=false;counterFixture={visit:0,confirmed_order:0};window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='0'")
+    assert p.locator('#ffConfirmedCount').inner_text()=='0'
+    assert p.evaluate("eventCalls.length")==1
+    assert p.evaluate("Object.keys(eventCalls[0]).sort().join(',')")=='p_event_id,p_kind'
+    assert p.evaluate("eventCalls[0].p_kind")=='visit'
+    print('PASS menu activity label, atomic counter freshness, zero and offline recovery; no extra events',flush=True)
+    context.close()
+    browser.close()
+
+# Multiple tabs must not overwrite each other's queued anonymous events.
+# All calls are synthetic; no actual event or sales count is written.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    origin='https://metrics-tabs.invalid/'
+    context.route('**/*',lambda r: r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url==origin else r.abort())
+    script=(root/'menu-metrics.js').read_text(encoding='utf-8')
+    fixtures="""
+        window.FF_PUBLIC_KEY='synthetic';
+        window.FF_API='https://metrics-tabs.invalid/ff_public_menu_live';
+        window.allowEvents=false;window.allowedEvent=null;window.events=[];
+        window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
+        window.fetch=async (url,options)=>{
+            if(url.endsWith('ff_menu_count_event')){
+                const value=JSON.parse(options.body);events.push(value);
+                if(!allowEvents&&value.p_event_id!==allowedEvent)throw Error('offline fixture');
+                return {ok:true};
+            }
+            return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
+        };
+    """
+    p=context.new_page();q=context.new_page()
+    for page in (p,q):
+        page.goto(origin);page.add_script_tag(content=fixtures)
+    legacy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    p.evaluate("id=>localStorage.setItem('ff_menu_metrics_pending_v1',JSON.stringify([{kind:'confirmed_order',id}]))",legacy)
+    for page in (p,q):page.add_script_tag(content=script)
+    a='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    b='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    p.evaluate("id=>FFMenuMetrics.confirmOrder(id)",a)
+    q.evaluate("id=>FFMenuMetrics.confirmOrder(id)",b)
+    key=lambda id:'ff_menu_metrics_pending_v1:confirmed_order:'+id
+    for id in (legacy,a,b):
+        assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
+    assert p.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')===null")
+    # Repeated enqueue and UI events during failure backoff cannot re-send.
+    p.wait_for_function("events.length>0")
+    p.wait_for_timeout(100)
+    initial=p.evaluate("events.length")
+    p.evaluate("id=>{for(let i=0;i<20;i++){FFMenuMetrics.confirmOrder(id);window.dispatchEvent(new Event('online'))}}",a)
+    p.wait_for_timeout(150)
+    assert p.evaluate("events.length")==initial
+    for id in (legacy,a,b):
+        assert p.evaluate("k=>localStorage.getItem(k)!==null",key(id)),id
+    # Retry after cooldown; only successful acknowledgements are removed.
+    p.evaluate("clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===0")
+    assert p.evaluate("events.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
+    print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
+    context.close();browser.close()
+
+
+# Bounded sequential event drain and backoff, exact production script, no network.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    origin='https://metrics-drain.invalid/'
+    context.route('**/*',lambda r:r.fulfill(status=200,content_type='text/html',body='<html><body><footer></footer></body></html>') if r.request.url==origin else r.abort())
+    p=context.new_page();p.goto(origin)
+    p.add_script_tag(content="""
+      window.FF_PUBLIC_KEY='synthetic';window.FF_API='https://metrics-drain.invalid/ff_public_menu_live';
+      window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
+      window.eventCalls=[];window.concurrent=0;window.maxConcurrent=0;window.rejectEvents=true;window.reads=0;
+      const prefix='ff_menu_metrics_pending_v1:confirmed_order:';
+      for(let i=0;i<30;i++){let id='aaaa0000-0000-4000-8000-'+String(i).padStart(12,'0');localStorage.setItem(prefix+id,JSON.stringify({kind:'confirmed_order',id,created:i}));}
+      window.fetch=async(url,options)=>{
+        if(url.endsWith('ff_menu_count_event')){
+          const e=JSON.parse(options.body);eventCalls.push(e);concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
+          await new Promise(r=>setTimeout(r,10));concurrent--;
+          if(rejectEvents===true||(rejectEvents==='orders'&&e.p_kind==='confirmed_order'))return {ok:false};return {ok:true};
+        }
+        reads++;return {ok:true,json:async()=>({visit:1,confirmed_order:2})};
+      };
+    """)
+    p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
+    p.wait_for_function("reads===1&&concurrent===0")
+    assert p.evaluate("eventCalls.length")==2
+    assert p.evaluate("new Set(eventCalls.map(x=>x.p_kind)).size")==2
+    p.evaluate("for(let i=0;i<40;i++)window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(150)
+    assert p.evaluate("eventCalls.length")==2
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==31
+    p.evaluate("clock=1999;window.dispatchEvent(new Event('online'))")
+    p.wait_for_timeout(100);assert p.evaluate("eventCalls.length")==2
+    # Keep order activity closed, allow the independently capped visit.
+    p.evaluate("clock=2000;rejectEvents='orders';window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("eventCalls.length===4&&concurrent===0")
+    p.wait_for_timeout(100)
+    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[2].p_event_id")
+    assert p.evaluate("eventCalls[1].p_event_id===eventCalls[3].p_event_id")
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:visit:')).length")==0
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:confirmed_order:')).length")==30
+    p.evaluate("clock=6000;rejectEvents=false;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("eventCalls.length===12&&concurrent===0")
+    p.wait_for_timeout(100)
+    assert p.evaluate("eventCalls.length")==12
+    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[4].p_event_id")
+    assert p.evaluate("maxConcurrent")==1
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==22
+    # Each further existing trigger can drain one bounded batch, never invent IDs.
+    for remaining in (14,6,0):
+        p.evaluate("clock+=60000;window.dispatchEvent(new Event('online'))")
+        p.wait_for_function("n=>Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===n",arg=remaining)
+        p.wait_for_timeout(100)
+    assert p.evaluate("maxConcurrent")==1
+    assert p.evaluate("eventCalls.length")==34
+    assert p.evaluate("new Set(eventCalls.map(x=>x.p_event_id)).size")==31
+    assert p.evaluate("eventCalls.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
+    print('PASS bounded sequential activity drain, independent kind cooldown, same-ID retry and acknowledged-only removal',flush=True)
+    context.close();browser.close()
