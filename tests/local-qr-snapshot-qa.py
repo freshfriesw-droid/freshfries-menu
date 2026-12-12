@@ -210,35 +210,44 @@ with sync_playwright() as pw:
         if(url.endsWith('ff_menu_count_event')){
           const e=JSON.parse(options.body);eventCalls.push(e);concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
           await new Promise(r=>setTimeout(r,10));concurrent--;
-          if(rejectEvents)return {ok:false};return {ok:true};
+          if(rejectEvents===true||(rejectEvents==='orders'&&e.p_kind==='confirmed_order'))return {ok:false};return {ok:true};
         }
         reads++;return {ok:true,json:async()=>({visit:1,confirmed_order:2})};
       };
     """)
     p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
     p.wait_for_function("reads===1&&concurrent===0")
-    assert p.evaluate("eventCalls.length")==1
+    assert p.evaluate("eventCalls.length")==2
+    assert p.evaluate("new Set(eventCalls.map(x=>x.p_kind)).size")==2
     p.evaluate("for(let i=0;i<40;i++)window.dispatchEvent(new Event('online'))")
     p.wait_for_timeout(150)
-    assert p.evaluate("eventCalls.length")==1
+    assert p.evaluate("eventCalls.length")==2
     assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==31
     p.evaluate("clock=1999;window.dispatchEvent(new Event('online'))")
-    p.wait_for_timeout(100);assert p.evaluate("eventCalls.length")==1
-    p.evaluate("clock=2000;rejectEvents=false;window.dispatchEvent(new Event('online'))")
-    p.wait_for_function("eventCalls.length===9&&concurrent===0")
+    p.wait_for_timeout(100);assert p.evaluate("eventCalls.length")==2
+    # Keep order activity closed, allow the independently capped visit.
+    p.evaluate("clock=2000;rejectEvents='orders';window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("eventCalls.length===4&&concurrent===0")
     p.wait_for_timeout(100)
-    assert p.evaluate("eventCalls.length")==9
-    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[1].p_event_id")
+    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[2].p_event_id")
+    assert p.evaluate("eventCalls[1].p_event_id===eventCalls[3].p_event_id")
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:visit:')).length")==0
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:confirmed_order:')).length")==30
+    p.evaluate("clock=6000;rejectEvents=false;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("eventCalls.length===12&&concurrent===0")
+    p.wait_for_timeout(100)
+    assert p.evaluate("eventCalls.length")==12
+    assert p.evaluate("eventCalls[0].p_event_id===eventCalls[4].p_event_id")
     assert p.evaluate("maxConcurrent")==1
-    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==23
+    assert p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length")==22
     # Each further existing trigger can drain one bounded batch, never invent IDs.
-    for remaining in (15,7,0):
+    for remaining in (14,6,0):
         p.evaluate("clock+=60000;window.dispatchEvent(new Event('online'))")
         p.wait_for_function("n=>Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===n",arg=remaining)
         p.wait_for_timeout(100)
     assert p.evaluate("maxConcurrent")==1
-    assert p.evaluate("eventCalls.length")==32
+    assert p.evaluate("eventCalls.length")==34
     assert p.evaluate("new Set(eventCalls.map(x=>x.p_event_id)).size")==31
     assert p.evaluate("eventCalls.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
-    print('PASS bounded sequential activity drain, monotonic cooldown, same-ID retry and acknowledged-only removal',flush=True)
+    print('PASS bounded sequential activity drain, independent kind cooldown, same-ID retry and acknowledged-only removal',flush=True)
     context.close();browser.close()

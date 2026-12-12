@@ -79,21 +79,25 @@
   // Failures retain the original anonymous IDs. Repeated UI/network events
   // cannot bypass the monotonic backoff. Counter reads remain independent.
   const batchLimit=8;
-  let writeFailures=0,writeRetryAt=0,readFailures=0,readRetryAt=0;
+  const writeBackoff=new Map(['visit','confirmed_order'].map(kind=>[kind,{failures:0,retryAt:0}]));
+  let readFailures=0,readRetryAt=0;
   const retryDelay=n=>Math.min(60000,2000*2**Math.min(n-1,5));
   const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
   let busy=false,again=false,hasSnapshot=false;
   async function drain(){
-    if(performance.now()<writeRetryAt||document.hidden)return;
-    for(const e of pending().slice(0,batchLimit)){
-      if(document.hidden)return;
+    if(document.hidden)return;
+    let attempted=0;
+    for(const e of pending()){
+      if(document.hidden||attempted>=batchLimit)return;
+      const backoff=writeBackoff.get(e.kind);
+      if(!backoff||performance.now()<backoff.retryAt)continue;
+      attempted++;
       try{
         await rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id});
-        acknowledge(e);writeFailures=0;writeRetryAt=0;
+        acknowledge(e);backoff.failures=0;backoff.retryAt=0;
       }catch{
-        writeFailures=Math.min(writeFailures+1,6);
-        writeRetryAt=performance.now()+retryDelay(writeFailures);
-        return;
+        backoff.failures=Math.min(backoff.failures+1,6);
+        backoff.retryAt=performance.now()+retryDelay(backoff.failures);
       }
     }
   }
