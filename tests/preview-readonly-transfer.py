@@ -140,11 +140,25 @@ with sync_playwright() as pw:
         assert page.url==ORIGIN,"unexpected preview navigation"
         until("()=>typeof ffSyncedAt==='number'&&ffSyncedAt>0&&!ffSyncPending","approved read-only catalog refresh did not complete")
         until("()=>document.querySelectorAll('#menuContainer [data-card-id]').length>0","actual preview did not render catalog")
-        # Browse the existing rendered menu to load lazy images, no clicks.
-        page.evaluate("""async()=>{for(let y=0;y<document.documentElement.scrollHeight;y+=600){
-          window.scrollTo(0,y);await new Promise(r=>setTimeout(r,50))}
-          window.scrollTo(0,0)}""")
-        until("()=>[...document.querySelectorAll('#menuContainer img')].every(i=>i.complete&&i.naturalWidth>0)","menu images not fully loaded",200)
+        # Full-inventory diagnostic: request every rendered lazy image, not
+        # just the first viewport. Change only this disposable browser DOM.
+        # Instant scrolling avoids the application's smooth-scroll animation.
+        for _ in range(200):
+            image_state=page.evaluate("""()=>{
+              const images=[...document.querySelectorAll('#menuContainer img')];
+              for(const i of images)if(!i.complete){i.loading='eager'}
+              return {total:images.length,pending:images.filter(i=>!i.complete).length,
+                broken:images.filter(i=>i.complete&&!i.naturalWidth).length}
+            }""")
+            if image_state["total"] and not image_state["pending"] and not image_state["broken"]:break
+            page.wait_for_timeout(100)
+        else:
+            # Report aggregate diagnostics only, never live payloads or URLs.
+            print("IMAGE_DIAGNOSTIC "+json.dumps({"state":image_state,
+                "allowed":dict(permitted[phase]),"blocked":dict(denied[phase]),
+                "media_responses":dict(Counter(str(x["status"]) for x in records[phase].values() if x["path"] in media_paths))},sort_keys=True),flush=True)
+            raise AssertionError("menu images not fully loaded")
+        page.evaluate("()=>window.scrollTo({top:0,behavior:'instant'})")
         page.wait_for_timeout(1000)
         result=page.evaluate("""()=>({cards:document.querySelectorAll('#menuContainer [data-card-id]').length,
           images:document.querySelectorAll('#menuContainer img').length,
@@ -172,7 +186,7 @@ with sync_playwright() as pw:
         return {"render":render,"groups":out,"allowed_request_events":dict(permitted[label]),"blocked_request_events":dict(denied[label]),
                 "observed_transfer_bytes":sum(v["finished_transfer_bytes"]+v["incomplete_data_bytes"] for v in out.values()),
                 "immutable_media_cache_events":sum(x["cache"] for x in rr if x["kind"]=="preview_static" and x["path"] in media_paths)}
-    result={"scope":"actual development preview read-only browsing; real public stable menu read; metrics/realtime and other writes blocked",
+    result={"scope":"actual development preview read-only full-inventory diagnostic; eager image loading in disposable DOM; real public stable menu read; metrics/realtime and other writes blocked",
             "cold":summarize("cold",cold),"warm":summarize("warm",warm),"public_release":False,"full_page_c3_verified":False}
     print("OBSERVATION "+json.dumps(result,sort_keys=True),flush=True)
     print("PASS read-only preview rendered both visits; transport allowlist retained; no public release or write",flush=True)
