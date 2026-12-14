@@ -44,3 +44,19 @@ now=Date.parse(endEarly)-Date.parse(morning);ctx.qa.expire();assert(items()[0].a
 now=Date.parse(endLate)-Date.parse(morning)-1;ctx.qa.expire();assert(ctx.qa.allowed(id));assert.equal(items().length,1);
 now++;ctx.qa.expire();assert(!ctx.qa.allowed(id));assert.equal(items().length,0);assert(!ctx.state.cart[id]);
 console.log('PASS date-only offers: all branches orderable before opening and after closing; exact global expiration');
+
+const mixId='ofr_FF-OFR-001',mixStart='2026-12-15T00:00:00+03:00',mixEnd='2026-12-17T22:00:00+03:00',cairo=branches[0],reason='محل لقيمات وصوص مغلق حالياً، والعرض مرتبط بدوامهم.';
+const mix={id:mixId,sku:'FF-OFR-001',name:'مكس السعادة',desc:'طلب العرض مرتبط بدوام المحل',price:3000,startsAt:mixStart,endsAt:mixEnd,branches:[cairo],items:[{name:'بان كيك',qty:1}],imagePath:'offers/qa.webp',orderUnavailableReason:reason};
+function partnerOpen(day,at){
+ const startsAt='2026-12-'+day+'T09:00:00+03:00',endsAt='2026-12-'+day+'T22:00:00+03:00';
+ const o={...mix,endsAt,offerEndsAt:mixEnd,branchWindows:{[cairo]:{startsAt,endsAt}}};delete o.orderUnavailableReason;
+ return {serverNow:at,offers:[o],marketingOffers:[mix]};
+}
+now=0;ctx.state.branch='';ctx.state.cart={};
+const closedMix={serverNow:'2026-12-15T08:59:59+03:00',offers:[],marketingOffers:[mix]};
+ctx.qa.validate(closedMix);ctx.qa.apply(closedMix,0);assert(!ctx.qa.allowed(mixId));assert.equal(items().length,1);assert(items()[0].desc.includes(reason));assert.equal(items()[0].available,false);
+const openMix=partnerOpen(15,'2026-12-15T09:00:00+03:00');ctx.qa.validate(openMix);ctx.qa.apply(openMix,0);assert(ctx.qa.allowed(mixId));assert(!items()[0].desc.includes(reason));ctx.state.cart[mixId]=1;
+now=13*3600000;ctx.qa.expire();assert.equal(items().length,1);assert.equal(items()[0].available,false);assert(items()[0].desc.includes(reason));assert(!ctx.state.cart[mixId]);assert(!ctx.qa.allowed(mixId));
+now=0;const next=partnerOpen(16,'2026-12-16T09:00:00+03:00');ctx.qa.validate(next);ctx.qa.apply(next,0);assert(ctx.qa.allowed(mixId));assert(!items()[0].desc.includes(reason));ctx.state.branch=branches[1];ctx.qa.expire();assert.equal(items().length,0);assert(!ctx.qa.allowed(mixId));
+ctx.state.branch=cairo;now=0;const last=partnerOpen(17,'2026-12-17T09:00:00+03:00');ctx.qa.validate(last);ctx.qa.apply(last,0);now=13*3600000;ctx.qa.expire();assert.equal(items().length,0);assert(!ctx.qa.allowed(mixId));
+console.log('PASS Mix Happiness: partner closure text, exact cutoff, visible marketing, stale cart removal, next-day reopen, Cairo only, final expiry');
