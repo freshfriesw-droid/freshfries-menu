@@ -1785,7 +1785,7 @@
 
     function updateQty(id, delta, promptAddonsOnFirst = false, copyGroup = false) {
       const b=baseId(id); if(!ITEM_MAP[b] || ITEM_MAP[b].requiresMeal)return;
-      if(delta>0 && ffIsOffer(b) && !ffOfferAllowed(b)){ffExpireOffers();showToast('العرض غير متاح حالياً لهذا الفرع');return;}
+      if(delta>0 && ffIsOffer(b) && !ffOfferAllowed(b)){ffExpireOffers();showToast(ffMarketingOffers.get(b)?.orderUnavailableReason||'العرض غير متاح حالياً لهذا الفرع');return;}
       if(delta>0 && ITEM_MAP[b].available===false){showToast("الصنف غير متاح حالياً");return;}
       // Auto-prompt only when this catalog item first enters the current cart.
       const shouldPromptAddons = promptAddonsOnFirst && delta>0 && isMeal(b) && menuQty(b)===0;
@@ -2258,7 +2258,7 @@
       const seen=new Set();
       for(const o of data.offers){
         if(!o||!ffIsOffer(o.id)||o.id!=='ofr_'+o.sku||seen.has(o.id)||
-           !ffSafeText(o.name)||!o.name||!ffSafeText(o.desc)||!Number.isSafeInteger(o.price)||o.price<1||
+           !ffSafeText(o.name)||!o.name||!ffSafeText(o.desc)||!ffSafeText(o.orderUnavailableReason)||!Number.isSafeInteger(o.price)||o.price<1||
            !Number.isFinite(Date.parse(o.startsAt))||!Number.isFinite(Date.parse(o.endsAt))||Date.parse(o.startsAt)>=Date.parse(o.endsAt)||
            !Array.isArray(o.branches)||!o.branches.length||new Set(o.branches).size!==o.branches.length||!o.branches.every(b=>ffOfferBranches.includes(b))||
            !Array.isArray(o.items)||!o.items.length||o.items.length>50||!o.items.every(i=>i&&ffSafeText(i.name)&&i.name&&Number.isSafeInteger(i.qty)&&i.qty>0&&i.qty<=999)||
@@ -2292,8 +2292,10 @@
       const active=ffOfferActiveBranches(ffOffers.get(o.id),now);
       const available=state.branch?active.includes(state.branch):active.length>0;
       const ending=new Intl.DateTimeFormat('ar-YE',{timeZone:'Asia/Aden',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}).format(new Date(o.endsAt));
-      return {...o,desc:(o.desc||'')+' • حتى '+ending+' (تختلف أوقات الطلب حسب دوام الفرع)',fullTitle:o.name+' (عرض)',
-        badge:available?(active.length===1?'متاح الآن • '+active[0]:'عرض متاح الآن'):'الطلب خلال دوام الفرع',
+      const reason=typeof o.orderUnavailableReason==='string'&&ffSafeText(o.orderUnavailableReason)?o.orderUnavailableReason:'';
+      const unavailableText=!available&&reason&&!(o.desc||'').includes(reason)?' • '+reason:'';
+      return {...o,desc:(o.desc||'')+' • حتى '+ending+unavailableText+(reason?'':' (تختلف أوقات الطلب حسب دوام الفرع)'),fullTitle:o.name+' (عرض)',
+        badge:available?(active.length===1?'متاح الآن • '+active[0]:'عرض متاح الآن'):(reason?'غير متاح للطلب حالياً':'الطلب خلال دوام الفرع'),
         img:o.imagePath?'./'+o.imagePath:(ITEM_MAP[o.photoFallback]?.img||''),contain:Boolean(o.imagePath),
         requiresMeal:false,available,offer:true};
     }
@@ -2302,7 +2304,7 @@
       const now=ffOfferTime();
       const marketing=[...ffMarketingOffers.values()].filter(o=>ffOfferGlobalActive(o,now)&&(!state.branch||o.branches.includes(state.branch)));
       const visible=new Set(marketing.map(o=>o.id));
-      const cards=marketing.map(o=>ITEM_MAP[o.id]=ffMarketingCard(o,now));
+      const cards=marketing.map(o=>{const current=ffOffers.get(o.id);return ITEM_MAP[o.id]=!o.orderUnavailableReason&&current&&!Object.hasOwn(current,'branchWindows')?ffOfferCard(current,now):ffMarketingCard(o,now);});
       for(const o of ffOffers.values())if(!visible.has(o.id)&&ffOfferActive(o,now)&&(!state.branch||ffOfferActiveBranches(o,now).includes(state.branch)))cards.push(ITEM_MAP[o.id]=ffOfferCard(o,now));
       MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=cards;
       ffOfferVisibleSignature=ffOfferSignature(now);
