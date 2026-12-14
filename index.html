@@ -2304,7 +2304,7 @@
       const now=ffOfferTime();
       const marketing=[...ffMarketingOffers.values()].filter(o=>ffOfferGlobalActive(o,now)&&(!state.branch||o.branches.includes(state.branch)));
       const visible=new Set(marketing.map(o=>o.id));
-      const cards=marketing.map(o=>ITEM_MAP[o.id]=o.orderUnavailableReason||!ffOfferActive(ffOffers.get(o.id),now)?ffMarketingCard(o,now):ffOfferCard(ffOffers.get(o.id),now));
+      const cards=marketing.map(o=>{const current=ffOffers.get(o.id);return ITEM_MAP[o.id]=!o.orderUnavailableReason&&current&&!Object.hasOwn(current,'branchWindows')?ffOfferCard(current,now):ffMarketingCard(o,now);});
       for(const o of ffOffers.values())if(!visible.has(o.id)&&ffOfferActive(o,now)&&(!state.branch||ffOfferActiveBranches(o,now).includes(state.branch)))cards.push(ITEM_MAP[o.id]=ffOfferCard(o,now));
       MENU_CATEGORIES.find(c=>c.id==='offers').groups[0].items=cards;
       ffOfferVisibleSignature=ffOfferSignature(now);
