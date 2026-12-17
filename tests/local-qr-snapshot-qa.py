@@ -108,7 +108,7 @@ with sync_playwright() as pw:
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
                 eventCalls.push(JSON.parse(options.body));
-                return {ok:true};
+                return {ok:true,status:204};
             }
             if(counterFailure)throw Error('synthetic unavailable');
             return {ok:true,json:async()=>counterFixture};
@@ -156,7 +156,7 @@ with sync_playwright() as pw:
             if(url.endsWith('ff_menu_count_event')){
                 const value=JSON.parse(options.body);events.push(value);
                 if(!allowEvents&&value.p_event_id!==allowedEvent)throw Error('offline fixture');
-                return {ok:true};
+                return {ok:true,status:204};
             }
             reads++;return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
         };
@@ -248,7 +248,7 @@ with sync_playwright() as pw:
         if(url.endsWith('ff_menu_count_event')){
           const e=JSON.parse(options.body);eventCalls.push(e);concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
           await new Promise(r=>setTimeout(r,10));concurrent--;
-          if(rejectEvents===true||(rejectEvents==='orders'&&e.p_kind==='confirmed_order'))return {ok:false};return {ok:true};
+          if(rejectEvents===true||(rejectEvents==='orders'&&e.p_kind==='confirmed_order'))return {ok:false};return {ok:true,status:204};
         }
         reads++;return {ok:true,json:async()=>({visit:1,confirmed_order:2})};
       };
@@ -311,6 +311,12 @@ with sync_playwright() as pw:
                 if len(seen)==1:
                     self.send_response(307);self.send_header('Location','/unexpected');self.end_headers()
                     return
+                if len(seen)==2:
+                    self.do_GET()  # proxy HTML with status 200, without a redirect
+                    return
+                if len(seen)==3:
+                    self.send_response(202);self.end_headers()
+                    return
                 self.send_response(204);self.end_headers()
             elif self.path=='/ff_menu_read_counters':
                 reads.append(True)
@@ -335,7 +341,12 @@ with sync_playwright() as pw:
     p.evaluate("clock=60000;window.dispatchEvent(new Event('online'))")
     p.wait_for_function("document.getElementById('ffVisitCount').textContent==='2'")
     assert len(seen)==2 and seen[0]==seen[1] and not forwarded
+    for expected in (3,4):
+        assert p.evaluate("Object.keys(localStorage).some(k=>k.endsWith(':'+sessionStorage.getItem('ff_menu_visit_id_v1')))"), 'unverified event was dropped'
+        p.evaluate("clock+=60000;window.dispatchEvent(new Event('online'))")
+        p.wait_for_function("n=>document.getElementById('ffVisitCount').textContent===String(n)",arg=expected)
+        assert len(seen)==expected and all(event==seen[0] for event in seen) and not forwarded
     assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('ff_menu_metrics_pending_v1:'))")
     service.shutdown();service.server_close()
     browser.close()
-    print('PASS browser redirect rejection, same-ID retry and acknowledgement',flush=True)
+    print('PASS browser rejects redirects, 200 HTML and 202, retries same ID until 204',flush=True)

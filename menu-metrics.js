@@ -98,7 +98,8 @@
         body:JSON.stringify(body),cache:'no-store',keepalive:write,redirect:'error',
         credentials:'omit',signal:controller.signal
       });
-      if(!r.ok||r.redirected)throw Error('metric RPC');
+      // The count RPC returns void. A generic success page or 202 cannot retire an event.
+      if(!r.ok||r.redirected||(write&&r.status!==204))throw Error('metric RPC');
       // Keep the deadline active through the counter response body as well.
       if(!write)return await r.json();
     }finally{clearTimeout(deadline)}
