@@ -25,6 +25,16 @@
   const eventKey=e=>e.kind+':'+e.id;
   const storageKey=e=>prefix+eventKey(e);
   const queue=new Map();
+  // Membership is local only. Storage failures leave the memory fallback eligible.
+  const stored=new WeakSet();
+  function retired(e){
+    if(!stored.has(e))return false;
+    try{
+      if(localStorage.getItem(storageKey(e))!==null)return false;
+      queue.delete(eventKey(e));
+      return true;
+    }catch{return false}
+  }
   function remember(e,created=Date.now()){
     if(!valid(e))return;
     const k=eventKey(e);
@@ -34,6 +44,7 @@
     try{
       const key=storageKey(e);
       if(localStorage.getItem(key)===null)localStorage.setItem(key,JSON.stringify(e));
+      stored.add(e);
       return true;
     }catch{return false}
   }
@@ -60,10 +71,13 @@
       for(const k of keys){
         const raw=localStorage.getItem(k);if(raw===null)continue;
         let e;try{e=JSON.parse(raw)}catch{continue}
-        if(valid(e)&&storageKey(e)===k&&Number.isSafeInteger(e.created)&&e.created>=0)remember(e,e.created);
+        if(valid(e)&&storageKey(e)===k&&Number.isSafeInteger(e.created)&&e.created>=0){
+          remember(e,e.created);
+          stored.add(queue.get(eventKey(e)));
+        }
       }
     }catch{}
-    const rows=[...queue.values()].sort((a,b)=>a.created-b.created||eventKey(a).localeCompare(eventKey(b)));
+    const rows=[...queue.values()].filter(e=>!retired(e)).sort((a,b)=>a.created-b.created||eventKey(a).localeCompare(eventKey(b)));
     for(const e of rows.slice(0,Math.max(0,rows.length-limit))){
       queue.delete(eventKey(e));try{localStorage.removeItem(storageKey(e))}catch{}
     }
@@ -89,6 +103,8 @@
     let attempted=0;
     for(const e of pending()){
       if(document.hidden||attempted>=batchLimit)return;
+      // A peer can acknowledge the next row while the previous fetch is pending.
+      if(retired(e))continue;
       const backoff=writeBackoff.get(e.kind);
       if(!backoff||performance.now()<backoff.retryAt)continue;
       attempted++;

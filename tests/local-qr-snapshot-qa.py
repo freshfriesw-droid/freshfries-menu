@@ -150,7 +150,7 @@ with sync_playwright() as pw:
     fixtures="""
         window.FF_PUBLIC_KEY='synthetic';
         window.FF_API='https://metrics-tabs.invalid/ff_public_menu_live';
-        window.allowEvents=false;window.allowedEvent=null;window.events=[];
+        window.allowEvents=false;window.allowedEvent=null;window.events=[];window.reads=0;
         window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
@@ -158,7 +158,7 @@ with sync_playwright() as pw:
                 if(!allowEvents&&value.p_event_id!==allowedEvent)throw Error('offline fixture');
                 return {ok:true};
             }
-            return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
+            reads++;return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
         };
     """
     p=context.new_page();q=context.new_page()
@@ -188,6 +188,44 @@ with sync_playwright() as pw:
     p.evaluate("clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
     p.wait_for_function("Object.keys(localStorage).filter(k=>k.startsWith('ff_menu_metrics_pending_v1:')).length===0")
     assert p.evaluate("events.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
+    # An offline tab must not drain its stale in-memory copy after a peer
+    # has already acknowledged every persisted event.
+    q.evaluate("clock+=60000;allowEvents=true;window.beforeRetry=events.length;window.beforeReads=reads;window.dispatchEvent(new Event('online'))")
+    q.wait_for_function("reads>beforeReads")
+    assert q.evaluate("events.length===beforeRetry"),"peer-acknowledged events replayed"
+    # Peer acknowledgement while a batch is waiting on the preceding request.
+    q.evaluate("""() => {
+        const first='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+        window.nextId='ffffffff-ffff-4fff-8fff-ffffffffffff';
+        const fetchFixture=window.fetch;
+        window.fetch=async(url,opts)=>{
+            if(JSON.parse(opts.body).p_event_id===first)await new Promise(resolve=>window.resumeFirst=resolve);
+            return fetchFixture(url,opts);
+        };
+        [first,nextId].forEach((id,created)=>localStorage.setItem('ff_menu_metrics_pending_v1:confirmed_order:'+id,
+            JSON.stringify({kind:'confirmed_order',id,created})));
+        window.batchReads=reads;window.dispatchEvent(new Event('online'));
+    }""")
+    q.wait_for_function("typeof resumeFirst==='function'")
+    p.evaluate("k=>localStorage.removeItem(k)",key('ffffffff-ffff-4fff-8fff-ffffffffffff'))
+    q.evaluate("resumeFirst()")
+    q.wait_for_function("reads>batchReads")
+    assert q.evaluate("!events.some(e=>e.p_event_id===nextId)")
+    # A failed write to browser storage must not masquerade as a peer acknowledgement.
+    q.evaluate("""() => {
+        const put=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(k,v){
+            if(k.startsWith('ff_menu_metrics_pending_v1:'))throw new Error('quota fixture');
+            return put.call(this,k,v);
+        };
+        window.allowEvents=false;
+        window.localOnly='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        FFMenuMetrics.confirmOrder(localOnly);
+    }""")
+    q.wait_for_function("events.filter(e=>e.p_event_id===localOnly).length===1")
+    q.evaluate("clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
+    q.wait_for_function("events.filter(e=>e.p_event_id===localOnly).length===2")
+    print('PASS peer retirement and memory-only retry after storage failure',flush=True)
     print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
     context.close();browser.close()
 
