@@ -88,7 +88,21 @@
     try{localStorage.removeItem(storageKey(e))}catch{}
   }
   pending();
-  const rpc=async(name,body)=>{const options={method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',keepalive:name==='ff_menu_count_event'};if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(6000);const r=await fetch(FF_API.replace(/ff_public_menu_live$/,name),options);if(!r.ok)throw Error('metric RPC');return r;};
+  const rpc=async(name,body)=>{
+    const write=name==='ff_menu_count_event';
+    const controller=new AbortController();
+    const deadline=setTimeout(()=>controller.abort(),6000);
+    try{
+      const r=await fetch(FF_API.replace(/ff_public_menu_live$/,name),{
+        method:'POST',headers:{apikey:FF_PUBLIC_KEY,'Content-Type':'application/json'},
+        body:JSON.stringify(body),cache:'no-store',keepalive:write,redirect:'error',
+        credentials:'omit',signal:controller.signal
+      });
+      if(!r.ok||r.redirected)throw Error('metric RPC');
+      // Keep the deadline active through the counter response body as well.
+      if(!write)return await r.json();
+    }finally{clearTimeout(deadline)}
+  };
   // One bounded drain per tab; no parallel fan-out or autonomous retry timer.
   // Failures retain the original anonymous IDs. Repeated UI/network events
   // cannot bypass the monotonic backoff. Counter reads remain independent.
@@ -123,7 +137,7 @@
     try{
       await drain();
       if(document.hidden||performance.now()<readRetryAt)return;
-      const data=await (await rpc('ff_menu_read_counters',{})).json();
+      const data=await rpc('ff_menu_read_counters',{});
       const fields=[['visit','ffVisitCount'],['confirmed_order','ffConfirmedCount']];
       if(!fields.every(([key])=>Number.isSafeInteger(data?.[key])&&data[key]>=0))throw Error('invalid counter snapshot');
       const fmt=new Intl.NumberFormat('en-US');

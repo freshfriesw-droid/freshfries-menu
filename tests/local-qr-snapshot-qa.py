@@ -289,3 +289,53 @@ with sync_playwright() as pw:
     assert p.evaluate("eventCalls.every(e=>Object.keys(e).sort().join(',')==='p_event_id,p_kind')")
     print('PASS bounded sequential activity drain, independent kind cooldown, same-ID retry and acknowledged-only removal',flush=True)
     context.close();browser.close()
+
+# Use browser fetch, not a stub: a redirect must not forward an event or count
+# a successful HTML response as its acknowledgement. Retry with the same ID.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    seen=[];forwarded=[];reads=[]
+    from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+    from threading import Thread
+    import json
+    class MetricHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
+            self.wfile.write(b'<footer></footer>')
+        def do_POST(self):
+            data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if self.path=='/ff_menu_count_event':
+                seen.append(data)
+                if len(seen)==1:
+                    self.send_response(307);self.send_header('Location','/unexpected');self.end_headers()
+                    return
+                self.send_response(204);self.end_headers()
+            elif self.path=='/ff_menu_read_counters':
+                reads.append(True)
+                self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
+                self.wfile.write(json.dumps({'visit':len(reads),'confirmed_order':0}).encode())
+            else:
+                forwarded.append(True)
+                self.do_GET()
+    service=ThreadingHTTPServer(('127.0.0.1',0),MetricHandler)
+    Thread(target=service.serve_forever,daemon=True).start()
+    p=context.new_page()
+    p.goto('http://127.0.0.1:%s/'%service.server_port)
+    p.evaluate("""()=>{
+        window.FF_PUBLIC_KEY='synthetic';window.FF_API=location.origin+'/ff_public_menu_live';
+        window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
+        Object.defineProperty(AbortSignal,'timeout',{value:undefined});
+    }""")
+    p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='1'")
+    assert not forwarded and len(seen)==1, 'redirected metric request'
+    assert p.evaluate("Object.keys(localStorage).some(k=>k.endsWith(':'+sessionStorage.getItem('ff_menu_visit_id_v1')))")
+    p.evaluate("clock=60000;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("document.getElementById('ffVisitCount').textContent==='2'")
+    assert len(seen)==2 and seen[0]==seen[1] and not forwarded
+    assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('ff_menu_metrics_pending_v1:'))")
+    service.shutdown();service.server_close()
+    browser.close()
+    print('PASS browser redirect rejection, same-ID retry and acknowledgement',flush=True)
