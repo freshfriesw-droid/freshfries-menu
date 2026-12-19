@@ -25,6 +25,10 @@
   const eventKey=e=>e.kind+':'+e.id;
   const storageKey=e=>prefix+eventKey(e);
   const queue=new Map();
+  // A 204 remains authoritative in this tab even if storage cleanup fails.
+  // Keep only recent IDs in memory, never a second persistent queue.
+  const acknowledged=new Set();
+  const wasAccepted=e=>acknowledged.has(eventKey(e));
   // Membership is local only. Storage failures leave the memory fallback eligible.
   const stored=new WeakSet();
   function retired(e){
@@ -56,6 +60,7 @@
       if(!Array.isArray(old))return;
       let copied=true;const now=Date.now();
       for(const [i,e] of old.filter(valid).slice(-limit).entries()){
+        if(wasAccepted(e))continue;
         remember(e,now-limit+i);
         if(!persist(queue.get(eventKey(e))))copied=false;
       }
@@ -72,6 +77,10 @@
         const raw=localStorage.getItem(k);if(raw===null)continue;
         let e;try{e=JSON.parse(raw)}catch{continue}
         if(valid(e)&&storageKey(e)===k&&Number.isSafeInteger(e.created)&&e.created>=0){
+          if(wasAccepted(e)){
+            try{localStorage.removeItem(k)}catch{}
+            continue;
+          }
           remember(e,e.created);
           stored.add(queue.get(eventKey(e)));
         }
@@ -85,7 +94,18 @@
   }
   function acknowledge(e){
     queue.delete(eventKey(e));
+    acknowledged.add(eventKey(e));
+    if(acknowledged.size>limit)acknowledged.delete(acknowledged.values().next().value);
     try{localStorage.removeItem(storageKey(e))}catch{}
+    // A failed legacy migration can leave both acknowledged and pending IDs.
+    // Never discard a pending sibling or overwrite a newer legacy value.
+    try{
+      const raw=localStorage.getItem(queueKey);
+      if(raw===null)return;
+      const rows=JSON.parse(raw);
+      if(Array.isArray(rows)&&rows.every(row=>valid(row)&&wasAccepted(row))&&
+         localStorage.getItem(queueKey)===raw)localStorage.removeItem(queueKey);
+    }catch{}
   }
   pending();
   const rpc=async(name,body)=>{
@@ -111,7 +131,7 @@
   const writeBackoff=new Map(['visit','confirmed_order'].map(kind=>[kind,{failures:0,retryAt:0}]));
   let readFailures=0,readRetryAt=0;
   const retryDelay=n=>Math.min(60000,2000*2**Math.min(n-1,5));
-  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
+  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e)||wasAccepted(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
   let busy=false,again=false,hasSnapshot=false;
   async function drain(){
     if(document.hidden)return;

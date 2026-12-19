@@ -225,6 +225,42 @@ with sync_playwright() as pw:
     q.wait_for_function("events.filter(e=>e.p_event_id===localOnly).length===1")
     q.evaluate("clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
     q.wait_for_function("events.filter(e=>e.p_event_id===localOnly).length===2")
+    # While quota blocks migration, a successful send must not be replayed
+    # by every refresh. Keep the other legacy ID eligible until acknowledged.
+    q.evaluate("""()=>{
+        window.one='12340000-0000-4000-8000-000000000001';
+        window.two='12340000-0000-4000-8000-000000000002';
+        const key='ff_menu_metrics_pending_v1';
+        localStorage.setItem(key,JSON.stringify([one,two].map(id=>({kind:'confirmed_order',id}))));
+        window.allowEvents=false;window.allowedEvent=one;
+        window.startReads=reads;clock+=60000;window.dispatchEvent(new Event('online'));
+    }""")
+    q.wait_for_function("reads>startReads")
+    assert q.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')!==null")
+    q.evaluate("startReads=reads;clock+=60000;allowEvents=true;window.dispatchEvent(new Event('online'))")
+    q.wait_for_function("reads>startReads")
+    assert q.evaluate("events.filter(e=>e.p_event_id===one).length===1"),'replayed acknowledged legacy ID'
+    assert q.evaluate("events.filter(e=>e.p_event_id===two).length===2")
+    assert q.evaluate("localStorage.getItem('ff_menu_metrics_pending_v1')===null")
+    # A failed cleanup of a per-event key must not result in resubmission.
+    p.evaluate("""()=>{
+        window.cleanupId='12340000-0000-4000-8000-000000000003';
+        window.remove=Storage.prototype.removeItem;
+        Storage.prototype.removeItem=function(k){
+            if(k.endsWith(cleanupId))throw Error('storage unavailable');
+            return remove.call(this,k);
+        };
+        window.startReads=reads;FFMenuMetrics.confirmOrder(cleanupId);
+    }""")
+    p.wait_for_function("reads>startReads")
+    p.evaluate("startReads=reads;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("reads>startReads")
+    assert p.evaluate("events.filter(e=>e.p_event_id===cleanupId).length===1")
+    p.evaluate("Storage.prototype.removeItem=remove;startReads=reads;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("reads>startReads")
+    assert p.evaluate("!Object.keys(localStorage).some(k=>k.endsWith(cleanupId))")
+    assert p.evaluate("events.filter(e=>e.p_event_id===cleanupId).length===1")
+    print('PASS partial legacy migration, failed cleanup and recovery without resubmission',flush=True)
     print('PASS peer retirement and memory-only retry after storage failure',flush=True)
     print('PASS multi-tab anonymous pending event isolation and legacy migration; only acknowledged events removed',flush=True)
     context.close();browser.close()
