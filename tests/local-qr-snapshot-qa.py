@@ -104,14 +104,14 @@ with sync_playwright() as pw:
         window.FF_API='https://metrics-fixture.invalid/ff_public_menu_live';
         window.counterFixture={visit:12,confirmed_order:3};
         window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
-        window.counterFailure=false;window.eventCalls=[];
+        window.readStatus=200;window.counterFailure=false;window.eventCalls=[];
         window.fetch=async (url,options)=>{
             if(url.endsWith('ff_menu_count_event')){
                 eventCalls.push(JSON.parse(options.body));
                 return {ok:true,status:204};
             }
             if(counterFailure)throw Error('synthetic unavailable');
-            return {ok:true,json:async()=>counterFixture};
+            return new Response(JSON.stringify(counterFixture),{status:readStatus,headers:{"Content-Type":"application/json"}});
         };
     """)
     p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))
@@ -121,6 +121,14 @@ with sync_playwright() as pw:
     assert p.locator('#ffConfirmedCount').inner_text()=='3'
     assert 'مرات بدء الطلب' in p.locator('#ffCounterPanel').inner_text()
     assert 'ليس مؤشرًا للمبيعات' in p.locator('#ffCounterPanel').inner_text()
+    # A pending or partial response must not replace the last complete pair.
+    for status in (202,206):
+        p.evaluate("s=>{clock+=60000;readStatus=s;counterFixture={visit:99,confirmed_order:7};window.dispatchEvent(new Event('online'))}",status)
+        p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('تعذر التحديث')",timeout=2000)
+        assert [p.locator(k).inner_text() for k in ('#ffVisitCount','#ffConfirmedCount')]==['12','3']
+        p.evaluate("clock+=60000;readStatus=200;counterFixture={visit:12,confirmed_order:3};window.dispatchEvent(new Event('online'))")
+        p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('آخر قراءة ناجحة:')")
+    print('PASS pending and partial counter reads keep the last complete pair until HTTP 200',flush=True)
     p.evaluate("counterFixture={visit:99,confirmed_order:-1};window.dispatchEvent(new Event('online'))")
     p.wait_for_function("document.getElementById('ffCounterStatus').textContent.includes('تعذر التحديث')")
     assert p.locator('#ffVisitCount').inner_text()=='12'
@@ -158,7 +166,7 @@ with sync_playwright() as pw:
                 if(!allowEvents&&value.p_event_id!==allowedEvent)throw Error('offline fixture');
                 return {ok:true,status:204};
             }
-            reads++;return {ok:true,json:async()=>({visit:0,confirmed_order:0})};
+            reads++;return {ok:true,status:200,json:async()=>({visit:0,confirmed_order:0})};
         };
     """
     p=context.new_page();q=context.new_page()
@@ -286,7 +294,7 @@ with sync_playwright() as pw:
           await new Promise(r=>setTimeout(r,10));concurrent--;
           if(rejectEvents===true||(rejectEvents==='orders'&&e.p_kind==='confirmed_order'))return {ok:false};return {ok:true,status:204};
         }
-        reads++;return {ok:true,json:async()=>({visit:1,confirmed_order:2})};
+        reads++;return {ok:true,status:200,json:async()=>({visit:1,confirmed_order:2})};
       };
     """)
     p.add_script_tag(content=(root/'menu-metrics.js').read_text(encoding='utf-8'))

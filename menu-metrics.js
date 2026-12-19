@@ -119,7 +119,8 @@
         credentials:'omit',signal:controller.signal
       });
       // The count RPC returns void. A generic success page or 202 cannot retire an event.
-      if(!r.ok||r.redirected||(write&&r.status!==204))throw Error('metric RPC');
+      // A queued or partial read cannot establish a fresh counter snapshot.
+      if(!r.ok||r.redirected||r.status!==(write?204:200))throw Error('metric RPC');
       // Keep the deadline active through the counter response body as well.
       if(!write)return await r.json();
     }finally{clearTimeout(deadline)}
