@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import datetime, timezone
 import re,json,subprocess,time
 ROOT=Path(__file__).resolve().parents[1];PG="ff360-offer-window-qa"
 def run(*args,input=None):
@@ -16,9 +17,10 @@ try:
   except subprocess.CalledProcessError:time.sleep(1)
  else:raise RuntimeError("database unavailable")
  sql("CREATE SCHEMA kh;"+definition)
- def active(at,obj=p):
+ def active(at,obj=p,*,zone=None):
   j=json.dumps(obj,ensure_ascii=False).replace("'","''")
-  return json.loads(sql(f"SELECT coalesce(kh.ff360_offer_active_windows('{j}'::jsonb,'{at}'::timestamptz),'null'::jsonb)"))
+  prefix={None:"","UTC":"SET TIME ZONE 'UTC';","Asia/Aden":"SET TIME ZONE 'Asia/Aden';"}[zone]
+  return json.loads(sql(prefix+f"SELECT coalesce(kh.ff360_offer_active_windows('{j}'::jsonb,'{at}'::timestamptz),'null'::jsonb)"))
  cairo='شارع القاهرة';sam='سام مول';kh='شارع الخمسين'
  for d in (7,8,9):
   date=f"2026-12-0{d}"
@@ -27,8 +29,13 @@ try:
   assert active(date+"T10:00:00+03:00")["branches"]==[cairo,sam,kh]
   assert active(date+"T22:00:00+03:00")["branches"]==[cairo]
   assert active(f"2026-12-{d+1:02}T01:00:00+03:00") is None
- x=active("2026-12-09T21:59:59+03:00")
- assert x["endsAt"].startswith("2026-12-09T19:00:00") and len(x["branchWindows"])==3,x
+ # PostgreSQL renders timestamptz in the session zone. Compare the exact instant.
+ cutoff=datetime(2026,12,9,19,tzinfo=timezone.utc)
+ for zone in (None,"UTC","Asia/Aden"):
+  x=active("2026-12-09T21:59:59+03:00",zone=zone)
+  assert datetime.fromisoformat(x["endsAt"])==cutoff and len(x["branchWindows"])==3,x
+  assert active("2026-12-09T22:00:00+03:00",zone=zone)["branches"]==[cairo]
+ print("PASS exact offer cutoff in default, UTC and Asia/Aden sessions")
  for k in ("branchWindows","branches"):
   o=json.loads(json.dumps(p));o[k]=None;assert active("2026-12-09T12:00:00+03:00",o) is None
  o=json.loads(json.dumps(p));del o["branchWindows"];assert active("2026-12-09T12:00:00+03:00",o) is None
