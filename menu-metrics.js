@@ -20,12 +20,13 @@
   const valid=e=>e&&['visit','confirmed_order'].includes(e.kind)&&validId(e.id);
   // A single rewritten array loses pending events when two tabs hold different
   // snapshots. Keep each existing anonymous event in its own storage entry.
-  // Only unacknowledged events are retained; storage remains best effort.
-  const prefix=queueKey+':',limit=100;
+  // Only eligible unacknowledged events are retained; storage remains best effort.
+  const prefix=queueKey+':',limit=100,ttl=24*60*60*1000;
+  const fresh=(created,now=Date.now())=>Number.isSafeInteger(created)&&created>=0&&created<=now&&now-created<ttl;
   const eventKey=e=>e.kind+':'+e.id;
   const storageKey=e=>prefix+eventKey(e);
   const queue=new Map();
-  // A 204 remains authoritative in this tab even if storage cleanup fails.
+  // A 204 or explicit pause/ceiling rejection remains terminal in this tab.
   // Keep only recent IDs in memory, never a second persistent queue.
   const acknowledged=new Set();
   const wasAccepted=e=>acknowledged.has(eventKey(e));
@@ -40,7 +41,7 @@
     }catch{return false}
   }
   function remember(e,created=Date.now()){
-    if(!valid(e))return;
+    if(!valid(e)||!fresh(created))return;
     const k=eventKey(e);
     if(!queue.has(k))queue.set(k,{kind:e.kind,id:e.id,created});
   }
@@ -58,10 +59,11 @@
       if(raw===null)return;
       const old=JSON.parse(raw);
       if(!Array.isArray(old))return;
-      let copied=true;const now=Date.now();
-      for(const [i,e] of old.filter(valid).slice(-limit).entries()){
+      let copied=true;
+      // Untimestamped legacy events cannot prove they are within the approved TTL.
+      for(const e of old.filter(valid).filter(e=>fresh(e.created)).slice(-limit)){
         if(wasAccepted(e))continue;
-        remember(e,now-limit+i);
+        remember(e,e.created);
         if(!persist(queue.get(eventKey(e))))copied=false;
       }
       // Leave the legacy value untouched if a copy failed or another tab
@@ -76,9 +78,9 @@
       for(const k of keys){
         const raw=localStorage.getItem(k);if(raw===null)continue;
         let e;try{e=JSON.parse(raw)}catch{continue}
-        if(valid(e)&&storageKey(e)===k&&Number.isSafeInteger(e.created)&&e.created>=0){
-          if(wasAccepted(e)){
-            try{localStorage.removeItem(k)}catch{}
+        if(valid(e)&&storageKey(e)===k){
+          if(wasAccepted(e)||!fresh(e.created)){
+            acknowledge(e);
             continue;
           }
           remember(e,e.created);
@@ -86,6 +88,7 @@
         }
       }
     }catch{}
+    for(const e of queue.values())if(!fresh(e.created))acknowledge(e);
     const rows=[...queue.values()].filter(e=>!retired(e)).sort((a,b)=>a.created-b.created||eventKey(a).localeCompare(eventKey(b)));
     for(const e of rows.slice(0,Math.max(0,rows.length-limit))){
       queue.delete(eventKey(e));try{localStorage.removeItem(storageKey(e))}catch{}
@@ -103,7 +106,7 @@
       const raw=localStorage.getItem(queueKey);
       if(raw===null)return;
       const rows=JSON.parse(raw);
-      if(Array.isArray(rows)&&rows.every(row=>valid(row)&&wasAccepted(row))&&
+      if(Array.isArray(rows)&&rows.every(row=>valid(row)&&(wasAccepted(row)||!fresh(row.created)))&&
          localStorage.getItem(queueKey)===raw)localStorage.removeItem(queueKey);
     }catch{}
   }
@@ -120,6 +123,12 @@
       });
       // The count RPC returns void. A generic success page or 202 cannot retire an event.
       // A queued or partial read cannot establish a fresh counter snapshot.
+      if(write&&!r.ok&&!r.redirected&&r.status===400){
+        // Only the exact server pause/ceiling error is a terminal rejection.
+        // Other failures (including missing totals) remain retryable until TTL.
+        let error;try{error=await r.json()}catch{}
+        if(error?.code==='55000'&&error.message==='menu activity unavailable')return 'discard';
+      }
       if(!r.ok||r.redirected||r.status!==(write?204:200))throw Error('metric RPC');
       // Keep the deadline active through the counter response body as well.
       if(!write)return await r.json();
@@ -132,7 +141,7 @@
   const writeBackoff=new Map(['visit','confirmed_order'].map(kind=>[kind,{failures:0,retryAt:0}]));
   let readFailures=0,readRetryAt=0;
   const retryDelay=n=>Math.min(60000,2000*2**Math.min(n-1,5));
-  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e)||wasAccepted(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
+  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;pending();if(wasAccepted(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
   let busy=false,again=false,hasSnapshot=false;
   async function drain(){
     if(document.hidden)return;
@@ -140,13 +149,18 @@
     for(const e of pending()){
       if(document.hidden||attempted>=batchLimit)return;
       // A peer can acknowledge the next row while the previous fetch is pending.
+      if(!fresh(e.created)){acknowledge(e);continue;}
       if(retired(e))continue;
       const backoff=writeBackoff.get(e.kind);
       if(!backoff||performance.now()<backoff.retryAt)continue;
       attempted++;
       try{
-        await rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id});
-        acknowledge(e);backoff.failures=0;backoff.retryAt=0;
+        const result=await rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id});
+        acknowledge(e);
+        if(result==='discard'){
+          backoff.failures=Math.min(backoff.failures+1,6);
+          backoff.retryAt=performance.now()+retryDelay(backoff.failures);
+        }else{backoff.failures=0;backoff.retryAt=0;}
       }catch{
         backoff.failures=Math.min(backoff.failures+1,6);
         backoff.retryAt=performance.now()+retryDelay(backoff.failures);
@@ -173,8 +187,13 @@
   if(window.lucide)window.lucide.createIcons();
   window.FFMenuMetrics={newOrderId:id,confirmOrder:eventId=>enqueue('confirmed_order',eventId)};
   let visitId=null;try{visitId=sessionStorage.getItem(sessionKey);}catch{}
-  if(!validId(visitId)){visitId=id();if(visitId)try{sessionStorage.setItem(sessionKey,visitId);}catch{}}
-  if(visitId)enqueue('visit',visitId);else flush();
+  // An existing session ID must not be re-enqueued with a new creation time
+  // after acceptance, explicit rejection, or expiry. Its pending row (if any)
+  // is already loaded by pending(). New sessions still create one visit.
+  if(!validId(visitId)){
+    visitId=id();if(visitId)try{sessionStorage.setItem(sessionKey,visitId);}catch{}
+    if(visitId)enqueue('visit',visitId);else flush();
+  }else flush();
   window.addEventListener('online',flush);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush();});
   setInterval(()=>{if(!document.hidden)flush();},60000);

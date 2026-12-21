@@ -173,7 +173,7 @@ with sync_playwright() as pw:
     for page in (p,q):
         page.goto(origin);page.add_script_tag(content=fixtures)
     legacy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-    p.evaluate("id=>localStorage.setItem('ff_menu_metrics_pending_v1',JSON.stringify([{kind:'confirmed_order',id}]))",legacy)
+    p.evaluate("id=>localStorage.setItem('ff_menu_metrics_pending_v1',JSON.stringify([{kind:'confirmed_order',id,created:Date.now()}]))",legacy)
     for page in (p,q):page.add_script_tag(content=script)
     a='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
     b='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -211,7 +211,7 @@ with sync_playwright() as pw:
             return fetchFixture(url,opts);
         };
         [first,nextId].forEach((id,created)=>localStorage.setItem('ff_menu_metrics_pending_v1:confirmed_order:'+id,
-            JSON.stringify({kind:'confirmed_order',id,created})));
+            JSON.stringify({kind:'confirmed_order',id,created:Date.now()-100+created})));
         window.batchReads=reads;window.dispatchEvent(new Event('online'));
     }""")
     q.wait_for_function("typeof resumeFirst==='function'")
@@ -239,7 +239,7 @@ with sync_playwright() as pw:
         window.one='12340000-0000-4000-8000-000000000001';
         window.two='12340000-0000-4000-8000-000000000002';
         const key='ff_menu_metrics_pending_v1';
-        localStorage.setItem(key,JSON.stringify([one,two].map(id=>({kind:'confirmed_order',id}))));
+        localStorage.setItem(key,JSON.stringify([one,two].map(id=>({kind:'confirmed_order',id,created:Date.now()}))));
         window.allowEvents=false;window.allowedEvent=one;
         window.startReads=reads;clock+=60000;window.dispatchEvent(new Event('online'));
     }""")
@@ -287,7 +287,7 @@ with sync_playwright() as pw:
       window.clock=0;Object.defineProperty(performance,'now',{value:()=>clock});
       window.eventCalls=[];window.concurrent=0;window.maxConcurrent=0;window.rejectEvents=true;window.reads=0;
       const prefix='ff_menu_metrics_pending_v1:confirmed_order:';
-      for(let i=0;i<30;i++){let id='aaaa0000-0000-4000-8000-'+String(i).padStart(12,'0');localStorage.setItem(prefix+id,JSON.stringify({kind:'confirmed_order',id,created:i}));}
+      for(let i=0;i<30;i++){let id='aaaa0000-0000-4000-8000-'+String(i).padStart(12,'0');localStorage.setItem(prefix+id,JSON.stringify({kind:'confirmed_order',id,created:Date.now()-100+i}));}
       window.fetch=async(url,options)=>{
         if(url.endsWith('ff_menu_count_event')){
           const e=JSON.parse(options.body);eventCalls.push(e);concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
@@ -394,3 +394,60 @@ with sync_playwright() as pw:
     service.shutdown();service.server_close()
     browser.close()
     print('PASS browser rejects redirects, 200 HTML and 202, retries same ID until 204',flush=True)
+
+# D219: approved 24h pending TTL and terminal rejection, no real requests.
+with sync_playwright() as pw:
+    chrome=shutil.which('chromium') or shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox'])
+    context=browser.new_context()
+    origin='https://metrics-policy.invalid/'
+    context.route('**/*',lambda r:r.fulfill(status=200,content_type='text/html',body='<footer></footer>') if r.request.url==origin else r.abort())
+    p=context.new_page();p.goto(origin)
+    setup="""
+      window.FF_PUBLIC_KEY='synthetic';window.FF_API=location.origin+'/ff_public_menu_live';
+      window.clock=0;window.wall=1800000000000;
+      Object.defineProperty(performance,'now',{value:()=>clock});
+      Date.now=()=>wall;window.events=[];window.reads=0;window.mode='pause';
+      window.fetch=async(url,opts)=>{
+        if(url.endsWith('ff_menu_count_event')){
+          const e=JSON.parse(opts.body);events.push(e);
+          if(mode==='pause')return {ok:false,status:400,json:async()=>({code:'55000',message:'menu activity unavailable'})};
+          if(mode==='other')return {ok:false,status:400,json:async()=>({code:'55000',message:'menu activity total missing'})};
+          return {ok:true,status:204};
+        }
+        reads++;return {ok:true,status:200,json:async()=>({visit:7,confirmed_order:2})};
+      };
+    """
+    p.add_script_tag(content=setup)
+    p.evaluate("""()=>{
+      const k='ff_menu_metrics_pending_v1';
+      window.expired='00000000-0000-4000-8000-000000000001';
+      window.freshId='00000000-0000-4000-8000-000000000002';
+      window.unknown='00000000-0000-4000-8000-000000000003';
+      window.future='00000000-0000-4000-8000-000000000004';
+      for(const [id,created] of [[expired,wall-86400000],[freshId,wall-86399999],[future,wall+1]])
+          localStorage.setItem(k+':confirmed_order:'+id,JSON.stringify({kind:'confirmed_order',id,created}));
+      localStorage.setItem(k,JSON.stringify([{kind:'confirmed_order',id:unknown}]));
+    }""")
+    script=(root/'menu-metrics.js').read_text(encoding='utf-8')
+    p.add_script_tag(content=script)
+    p.wait_for_function("reads>0")
+    assert p.evaluate("events.length===2 && events.some(e=>e.p_event_id===freshId)")
+    assert p.evaluate("!events.some(e=>[expired,unknown,future].includes(e.p_event_id))")
+    assert p.evaluate("!Object.keys(localStorage).some(k=>k.startsWith('ff_menu_metrics_pending_v1'))")
+    p.evaluate("clock+=60000;window.before=reads;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("reads>before")
+    assert p.evaluate("events.length===2")
+    # Same visit session after reload must not recreate its rejected event.
+    p.reload();p.add_script_tag(content=setup);p.add_script_tag(content=script)
+    p.wait_for_function("reads>0")
+    assert p.evaluate("events.length===0")
+    p.evaluate("""()=>{mode='other';window.id2='00000000-0000-4000-8000-000000000005';FFMenuMetrics.confirmOrder(id2)}""")
+    p.wait_for_function("events.length===1")
+    assert p.evaluate("Object.keys(localStorage).some(k=>k.endsWith(id2))")
+    p.evaluate("clock+=60000;wall+=86400000;mode='ok';window.before=reads;window.dispatchEvent(new Event('online'))")
+    p.wait_for_function("reads>before")
+    assert p.evaluate("events.length===1 && !Object.keys(localStorage).some(k=>k.endsWith(id2))")
+    assert p.locator('#ffVisitCount').inner_text()=='7'
+    print('PASS D219: strict TTL, unknown/future age rejection, exact 55000 terminal discard, other error retention, same-session reload and counter independence',flush=True)
+    context.close();browser.close()
