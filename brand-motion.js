@@ -29,7 +29,7 @@
     v.setAttribute('muted','');v.setAttribute('playsinline','');
     v.setAttribute('aria-hidden','true');v.disablePictureInPicture=true;v.src=src;return v;
   };
-  const logo=makeVideo('./brand/logo-loop.mp4',true);
+  const logo=makeVideo('./assets/brand-static/e3c33cfc65d1ef8d49a4b41be415cf4881099287.mp4',true);
   wrap.append(logo);
   const fallback=()=>wrap.classList.remove('ff-playing');
   logo.addEventListener('playing',()=>wrap.classList.add('ff-playing'));

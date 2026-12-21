@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install pinned test dependency
         run: |
           python -m pip install playwright==1.57.0
@@ -18,7 +20,9 @@ jobs:
       - name: Check exact local QR source in offline Chromium
         run: |
           node --check order-details.js
+          node --test tests/menu-revision-readback.test.mjs
           python tests/local-qr-snapshot-qa.py
+          python tests/dish-assets-qa.py
   public-parity:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: fixture
@@ -28,3 +32,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compare hosted release to exact checked-out source
         run: python tests/public-parity.py
+  preview-parity:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'chatgpt/f5-menu-counter-evidence'
+    needs: fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare fixed development branch preview to exact checked-out static source
+        run: python tests/public-parity.py --preview
+      - name: Install pinned browser test dependency
+        run: |
+          python -m pip install playwright==1.57.0
+          command -v chromium || command -v google-chrome
+      - name: Observe actual preview MP4 range transfer and cache (no menu execution)
+        run: python tests/preview-video-transfer.py
+      - name: Observe complete preview browsing under read-only transport boundary
+        run: python tests/preview-readonly-transfer.py
