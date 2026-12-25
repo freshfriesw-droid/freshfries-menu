@@ -10,6 +10,10 @@ page_html = (root/'index.html').read_text(encoding='utf-8')
 css = '<style>.hidden{display:none!important}.fixed{position:fixed}.inset-0{inset:0}.sticky{position:sticky}.top-0{top:0}.z-30{z-index:30}.z-50{z-index:50}</style>'
 page_html = page_html.replace('</head>', css+'</head>', 1)
 
+# KH decision 247: wording that must not reach customers.
+for phrase in ('الوجبات الرئيسية', 'الوجبة الرئيسية', 'وجبة رئيسية', 'القائمة الأساسية'):
+    assert phrase not in page_html, phrase
+
 MAIN, BURGER = ('الانتقال إلى الأصناف الرئيسية', '#sec-main'), ('الانتقال إلى أصناف البرجر', '#sec-burger')
 SMASH = ('الانتقال إلى سماش فرايز', '#menuContainer [data-card-id="m3"]')
 MAIN_PICK = 'اختر صنفًا من الأصناف الرئيسية أولًا'
@@ -44,7 +48,6 @@ with sync_playwright() as pw:
                 p.locator(f'#menuContainer [data-card-id="{addon}"] h4').click()
                 body = p.locator('#assignAddonBody')
                 assert pick in body.inner_text(), (addon, body.inner_text())
-                assert 'وجبة رئيسية' not in body.inner_text() and 'الوجبات الرئيسية' not in body.inner_text(), addon
                 found = [t.strip() for t in body.locator('button').all_inner_texts()]
                 assert found == [b[0] for b in buttons], (addon, found)
                 body.locator('button').nth(index).click()

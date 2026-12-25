@@ -503,7 +503,7 @@
     <div class="bg-white w-full sm:max-w-md max-h-[85vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
       <div class="flex items-center justify-between px-5 py-4 bg-brand-charcoal text-white border-b-2 border-brand-red">
         <div class="min-w-0">
-          <div class="text-[11px] font-bold text-brand-peach">إضافة مع الوجبات الرئيسية</div>
+          <div class="text-[11px] font-bold text-brand-peach">إضافة مع الوجبات</div>
           <h2 id="assignAddonModalTitle" class="text-base font-extrabold truncate">اختر الوجبة المرتبطة</h2>
         </div>
         <button id="closeAssignAddonBtn" type="button" class="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition shrink-0" aria-label="إغلاق">
@@ -905,16 +905,16 @@
         note: '',
         groups: [
           {
-            subtitle: 'مع الوجبات الرئيسية (يُلزم تحديد الوجبة)',
+            subtitle: 'مع الوجبات (يُلزم تحديد الوجبة)',
             items: [
-              { id: 'a1', name: 'إكسترا تشكن', desc: 'إضافة مع الوجبة الرئيسية', price: 1000, requiresMeal: true, linkAddonIds: ['extra_chicken'] },
-              { id: 'a2', name: 'إكسترا فرايز', desc: 'إضافة مع الوجبة الرئيسية', price: 500, requiresMeal: true, linkAddonIds: ['extra_fries'] },
+              { id: 'a1', name: 'إكسترا تشكن', desc: 'كمية إضافية من الدجاج المقرمش', price: 1000, requiresMeal: true, linkAddonIds: ['extra_chicken'] },
+              { id: 'a2', name: 'إكسترا فرايز', desc: 'كمية إضافية من البطاطس المقرمشة', price: 500, requiresMeal: true, linkAddonIds: ['extra_fries'] },
               { id: 'a3', name: 'إكسترا سماش', desc: 'إضافة قطعة لحم وجبن على الوجبة', price: 500, requiresMeal: true, linkAddonIds: ['extra_smash'] },
-              { id: 'a4', name: 'إكسترا جبن', desc: 'إضافة مع الوجبة الرئيسية', price: 300, requiresMeal: true, linkAddonIds: ['extra_cheese'] },
-              { id: 'a5', name: 'إكسترا صوص خاص وجبن', desc: 'إضافة مع الوجبة الرئيسية', price: 500, requiresMeal: true, linkAddonIds: ['extra_sauce_cheese'] },
-              { id: 'a6', name: 'شريحة جبن شيدر', desc: 'إضافة مع الوجبة الرئيسية', price: 150, requiresMeal: true, linkAddonIds: ['cheddar_slice', 'cheddar_slice_double'] },
-              { id: 'a7', name: 'إكسترا كاتشب', desc: 'إضافة مع الوجبة الرئيسية', price: 100, requiresMeal: true, linkAddonIds: ['ketchup'] },
-              { id: 'a8', name: 'إكسترا شطة', desc: 'إضافة مع الوجبة الرئيسية', price: 100, requiresMeal: true, linkAddonIds: ['hot_sauce'] }
+              { id: 'a4', name: 'إكسترا جبن', desc: 'كمية إضافية من صوص الجبن', price: 300, requiresMeal: true, linkAddonIds: ['extra_cheese'] },
+              { id: 'a5', name: 'إكسترا صوص خاص وجبن', desc: 'علبة صوص خاص وعلبة صوص جبن', price: 500, requiresMeal: true, linkAddonIds: ['extra_sauce_cheese'] },
+              { id: 'a6', name: 'شريحة جبن شيدر', desc: 'شريحة جبن شيدر إضافية', price: 150, requiresMeal: true, linkAddonIds: ['cheddar_slice', 'cheddar_slice_double'] },
+              { id: 'a7', name: 'إكسترا كاتشب', desc: 'كاتشب إضافي', price: 100, requiresMeal: true, linkAddonIds: ['ketchup'] },
+              { id: 'a8', name: 'إكسترا شطة', desc: 'صوص حار إضافي', price: 100, requiresMeal: true, linkAddonIds: ['hot_sauce'] }
             ]
           },
           {
@@ -1501,7 +1501,7 @@
       if (window.lucide) window.lucide.createIcons();
     }
 
-    // Assign Add-on from "مع الوجبات الرئيسية" to an Eligible Meal in Cart
+    // Assign Add-on from "مع الوجبات" to an Eligible Meal in Cart
     let activeAssignItemId = null;
 
     // Where an add-on can be used (KH decision 248), derived from MEAL_ADDON_RULES:
