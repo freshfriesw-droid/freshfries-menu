@@ -994,7 +994,7 @@
     const lineLabel = id => id.includes('~') ? ` · وجبة ${id.split('~')[1]}` : '';
     function registerLine(id) {
       const b=baseId(id);
-      if (!/^([mb][1-9])~[1-9][0-9]*$/.test(id) || !ITEM_MAP[b] || !isMeal(b)) return false;
+      if (!/^[a-np-z][0-9]{1,3}~[1-9][0-9]*$/.test(id) || !ITEM_MAP[b] || !isMeal(b)) return false;
       ITEM_MAP[id]={...ITEM_MAP[b], id};
       MEAL_ADDON_RULES[id]=MEAL_ADDON_RULES[b];
       if(BURGER_IDS.has(b)) BURGER_IDS.add(id);
@@ -1003,7 +1003,7 @@
     function addMealLine(b) {
       let i=1; while(state.cart[`${b}~${i}`]) i++;
       const id=`${b}~${i}`; registerLine(id); state.cart[id]=1;
-      if(BURGER_IDS.has(id)) state.itemOnion[id]='بصل عادي';
+      if(BURGER_IDS.has(id)) state.itemOnion[id]=ONION_OPTIONS[0];
       return id;
     }
     function removeLine(id) {delete state.cart[id];delete state.itemAddons[id];delete state.itemOnion[id]; if(id.includes('~')){delete ITEM_MAP[id];delete MEAL_ADDON_RULES[id];BURGER_IDS.delete(id);}}
@@ -1012,22 +1012,25 @@
     }
     const ffIsOffer = id => typeof id==='string' && /^ofr_FF-OFR-[0-9]{3,}$/.test(id);
     const ffPendingOfferQty = {};
+    // Saved lines of items this page does not know yet; restored only from the verified central menu.
+    const ffPendingItems = {};
     try {
       const parsed=FF360_ITEMS_MODE ? null : JSON.parse(localStorage.getItem('fresh_fries_state_v4')||'null');
       if(parsed && parsed.cart && typeof parsed.cart==='object') for(const [k,v] of Object.entries(parsed.cart)){
         const n=Math.min(999,Math.floor(Number(v)||0));if(n<=0)continue;
         if(ffIsOffer(k)){ffPendingOfferQty[k]=n;continue;}
+        if(/^[a-np-z][0-9]{1,3}(~[1-9][0-9]*)?$/.test(k)&&!ITEM_MAP[baseId(k)]){ffPendingItems[k]={qty:n,addons:parsed.itemAddons?.[k],onion:parsed.itemOnion?.[k]};continue;}
         if(k.includes('~')){if(!registerLine(k))continue;state.cart[k]=1;}
         else {if(!ITEM_MAP[k] || ITEM_MAP[k].requiresMeal || isMeal(k))continue;state.cart[k]=n;}
         const addons=cleanAddons(k,parsed.itemAddons?.[k]);if(Object.keys(addons).length)state.itemAddons[k]=addons;
         if(BURGER_IDS.has(k))state.itemOnion[k]=ONION_OPTIONS.includes(parsed.itemOnion?.[k])?parsed.itemOnion[k]:ONION_OPTIONS[0];
       }
     } catch(e){}
-    function saveState(){if(FF360_ITEMS_MODE)return;try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:{...ffPendingOfferQty,...state.cart},itemAddons:state.itemAddons,itemOnion:state.itemOnion}));}catch(e){}}
+    function saveState(){if(FF360_ITEMS_MODE)return;try{localStorage.setItem('fresh_fries_state_v4',JSON.stringify({cart:{...ffPendingOfferQty,...Object.fromEntries(Object.entries(ffPendingItems).map(([k,v])=>[k,v.qty])),...state.cart},itemAddons:{...Object.fromEntries(Object.entries(ffPendingItems).filter(([,v])=>v.addons).map(([k,v])=>[k,v.addons])),...state.itemAddons},itemOnion:{...Object.fromEntries(Object.entries(ffPendingItems).filter(([,v])=>v.onion).map(([k,v])=>[k,v.onion])),...state.itemOnion}}));}catch(e){}}
 
     function getBurgerOnion(itemId) {
       if (!BURGER_IDS.has(itemId)) return '';
-      return state.itemOnion[itemId] || 'بصل عادي';
+      return state.itemOnion[itemId] || ONION_OPTIONS[0];
     }
 
     function formatPrice(num) {
@@ -1509,7 +1512,7 @@
     function addonDestinations(linkIds) {
       const accepts = id => (MEAL_ADDON_RULES[id] || []).some(r => linkIds.includes(r.addonId));
       return ['main', 'burger'].map(catId => {
-        const ids = MENU_CATEGORIES.find(c => c.id === catId).groups.flatMap(g => g.items.map(i => i.id));
+        const ids = (MENU_CATEGORIES.find(c => c.id === catId)?.groups || []).flatMap(g => g.items.map(i => i.id));
         const matches = ids.filter(accepts);
         if (matches.length === 0) return null;
         const names = matches.map(id => ITEM_MAP[id].name);
@@ -1628,7 +1631,7 @@
 
       state.editingAddonItemId = itemId;
       state.draftAddons = { ...(state.itemAddons[itemId] || {}) };
-      state.draftOnion = BURGER_IDS.has(itemId) ? getBurgerOnion(itemId) : 'بصل عادي';
+      state.draftOnion = BURGER_IDS.has(itemId) ? getBurgerOnion(itemId) : ONION_OPTIONS[0];
 
       document.getElementById('addonsModalTitle').textContent = `${item.fullTitle}${lineLabel(itemId)}`;
       document.getElementById('addonsModalHint').textContent = BURGER_IDS.has(itemId)
@@ -2100,7 +2103,7 @@
           delete state.itemAddons[itemId];
         }
         if (BURGER_IDS.has(itemId)) {
-          state.itemOnion[itemId] = state.draftOnion || 'بصل عادي';
+          state.itemOnion[itemId] = state.draftOnion || ONION_OPTIONS[0];
         }
         saveState();
         renderMenu();
@@ -2253,8 +2256,11 @@
     const FF_PUBLIC_KEY = 'sb_publishable_g7KPUEZVmCw9zwoG2YQp0w_bfcErTgm';
     let ffSyncedAt = 0, ffSyncPending = false;
     let ffRevisionGeneration=0,ffRevisionApplied=0,ffRevisionBusy=false,ffRevisionFailures=0,ffRevisionRetryAt=0;
-    const ffBaseIds = Object.keys(KNOWLEDGE_CATALOG);
-    const ffRuleIds = Object.keys(MEAL_ADDON_RULES).filter(k=>!k.includes('~'));
+    const ffBaseIds = () => Object.keys(ITEM_MAP).filter(k=>!k.includes('~')&&!ffIsOffer(k));
+    // The option that sells one add-on identity: the linked one, or the only standalone one.
+    const ffAddonOption = (options,id,sku) => {const all=Object.entries(options).filter(([,v])=>v.sku===sku),linked=all.filter(([,v])=>v.linkAddonIds?.includes(id)),alone=all.filter(([,v])=>!v.requiresMeal);return linked.length===1?linked[0]:!linked.length&&alone.length===1?alone[0]:null;};
+    // Short add-on wording approved for this page stays until the central wording changes.
+    const ffAddonNames = Object.fromEntries(Object.entries(ADDON_SKUS).map(([id,sku])=>[id,ffAddonOption(ITEM_MAP,id,sku)?.[1].name]));
     const ffSafeText = v => v == null || (typeof v==='string' && v.length<=2000 && !/[<>&"']/.test(v));
     function ffSetStatus(text){ document.getElementById('catalogSyncText').textContent=text; }
     function ffDialogOpen(ignoreMissing=false){return [...document.querySelectorAll('[aria-modal="true"]')].some(e=>!e.classList.contains('hidden')&&(!ignoreMissing||e.id!=='ffMissingOrderModal')) || document.body.classList.contains('photo-zoom-active');}
@@ -2295,7 +2301,7 @@
            !Array.isArray(o.branches)||!o.branches.length||new Set(o.branches).size!==o.branches.length||!o.branches.every(b=>ffOfferBranches.includes(b))||
            !Array.isArray(o.items)||!o.items.length||o.items.length>50||!o.items.every(i=>i&&ffSafeText(i.name)&&i.name&&Number.isSafeInteger(i.qty)&&i.qty>0&&i.qty<=999)||
            (o.imagePath!=null&&!/^offers\/[a-z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(o.imagePath))||
-           (o.photoFallback!=null&&!ffBaseIds.includes(o.photoFallback)))throw Error('invalid offer');
+           (o.photoFallback!=null&&!ffBaseIds().includes(o.photoFallback)))throw Error('invalid offer');
         if(Object.hasOwn(o,'branchWindows')){
           const w=o.branchWindows,globalEnd=Date.parse(o.offerEndsAt);
           if(!w||typeof w!=='object'||Array.isArray(w)||Object.keys(w).length!==o.branches.length||!Number.isFinite(globalEnd)||globalEnd<Date.parse(o.endsAt))throw Error('invalid offer windows');
@@ -2399,43 +2405,104 @@
       if(!ffOfferCompatible(ffOfferCartIds(),next)){showToast('العرض غير متاح الآن للفرع؛ احذفه من السلة أولاً لتغيير الفرع');return false;}
       return true;
     }
-    window.FFOfferLifecycle={clearPending:()=>{for(const id of Object.keys(ffPendingOfferQty))delete ffPendingOfferQty[id];}};
+    window.FFOfferLifecycle={clearPending:()=>{for(const id of Object.keys(ffPendingItems))delete ffPendingItems[id];for(const id of Object.keys(ffPendingOfferQty))delete ffPendingOfferQty[id];}};
 
+    // The central menu decides sections, items, add-ons and rules. One damaged row is left out;
+    // a damaged or truncated menu is refused as a whole and the page stays display-only.
     function ffValidate(data){
-      if(!data || data.version!=='V14' || !data.options || !data.rules || !data.addonSkus || Object.keys(data.options).length!==ffBaseIds.length || !Array.isArray(data.offers)) throw Error('catalog version');
+      const plain=v=>v&&typeof v==='object'&&!Array.isArray(v);
+      if(!plain(data)||data.version!=='V14'||!plain(data.options)||!plain(data.rules)||!plain(data.addonSkus)||!Array.isArray(data.offers)||(data.categories!=null&&!Array.isArray(data.categories)))throw Error('catalog version');
       ffValidateOffers(data);
-      for(const id of ffBaseIds){
-        const v=data.options[id];
-        if(!v || v.sku!==KNOWLEDGE_CATALOG[id].sku || !Number.isSafeInteger(v.price) || v.price<0 || typeof v.available!=='boolean' || typeof v.requiresMeal!=='boolean' || Boolean(ITEM_MAP[id].requiresMeal)!==v.requiresMeal || !['name','desc','badge','components','allergy','unit'].every(k=>ffSafeText(v[k])))throw Error('option '+id);
-        if(!Array.isArray(v.linkAddonIds) || (v.requiresMeal && (v.linkAddonIds.length!==ITEM_MAP[id].linkAddonIds.length || !v.linkAddonIds.every(k=>ITEM_MAP[id].linkAddonIds.includes(k))))) throw Error('linked add-on');
+      if(!Array.isArray(data.onionOptions)||data.onionOptions.length<1||data.onionOptions.length>6||!data.onionOptions.every(o=>o&&ffSafeText(o)&&o.length<=40))throw Error('onion options');
+      const total=Object.keys(data.options).length;let options={};
+      for(const [id,v] of Object.entries(data.options)){
+        if(!/^[a-np-z][0-9]{1,3}$/.test(id)||!plain(v)||!/^FF-(?!OFR-)[A-Z]+-[0-9]{3}$/.test(v.sku)||!Number.isSafeInteger(v.price)||v.price<0||typeof v.available!=='boolean'||typeof v.requiresMeal!=='boolean'||!v.name||!['name','desc','badge','unit'].every(k=>ffSafeText(v[k]))||v.components||v.allergy||
+           !Array.isArray(v.linkAddonIds)||(v.requiresMeal&&!v.linkAddonIds.length)||!v.linkAddonIds.every(k=>v.requiresMeal&&Object.hasOwn(data.addonSkus,k)&&data.addonSkus[k]===v.sku))continue;
+        options[id]=v;
       }
-      for(const id of Object.keys(ADDON_SKUS))if(data.addonSkus[id]!==ADDON_SKUS[id]) throw Error('addon sku');
-      if(Object.keys(data.rules).length!==ffRuleIds.length) throw Error('rules count');
-      for(const id of ffRuleIds){const rules=data.rules[id];if(!Array.isArray(rules)||!rules.length||new Set(rules.map(r=>r.addonId)).size!==rules.length||!rules.every(r=>Object.hasOwn(ADDON_SKUS,r.addonId)&&Number.isSafeInteger(r.maxPerUnit)&&r.maxPerUnit>=1&&r.maxPerUnit<=99))throw Error('rule '+id);}
-      if(!Array.isArray(data.onionOptions)||data.onionOptions.length!==ONION_OPTIONS.length||!data.onionOptions.every((o,i)=>o===ONION_OPTIONS[i]))throw Error('onion options');
-      const prices={}; for(const v of Object.values(data.options)){if(Object.hasOwn(prices,v.sku)&&prices[v.sku]!==v.price)throw Error('price conflict');prices[v.sku]=v.price;}
-      return prices;
+      const prices={},conflict=new Set();
+      for(const v of Object.values(options)){if(Object.hasOwn(prices,v.sku)&&prices[v.sku]!==v.price)conflict.add(v.sku);prices[v.sku]=v.price;}
+      options=Object.fromEntries(Object.entries(options).filter(([,v])=>!conflict.has(v.sku)));
+      const count=Object.keys(options).length;if(!count||count>500||count*2<total||count*2<ffBaseIds().length)throw Error('catalog size');
+      const addonSkus={};for(const [id,sku] of Object.entries(data.addonSkus))if(/^[a-z][a-z0-9_]{1,39}$/.test(id)&&ffAddonOption(options,id,sku))addonSkus[id]=sku;
+      const rules={};
+      for(const [id,list] of Object.entries(data.rules)){
+        if(!options[id]||options[id].requiresMeal||!Array.isArray(list))continue;
+        const kept=list.filter(r=>r&&Object.hasOwn(addonSkus,r.addonId)&&Number.isSafeInteger(r.maxPerUnit)&&r.maxPerUnit>=1&&r.maxPerUnit<=99&&list.filter(x=>x?.addonId===r.addonId).length===1).map(r=>({addonId:r.addonId,maxPerUnit:r.maxPerUnit}));
+        if(kept.length)rules[id]=kept;
+      }
+      return {options,rules,addonSkus,prices,onionOptions:[...data.onionOptions],categories:ffSections(data.categories,options)};
     }
-    function ffApply(data,requestStart){
-      const prices=ffValidate(data);
-      const before=JSON.stringify([getCartStats().total,state.itemAddons]);
-      ffApplyOffers(data,requestStart);
-      for(const cat of MENU_CATEGORIES)for(const group of cat.groups)for(const item of group.items){
-        const v=data.options[item.id]; if(!v)continue;
-        for(const k of ['name','desc','price','unit','available'])item[k]=v[k];
-        if(v.badge!=null)item.badge=v.badge;
-        ITEM_MAP[item.id]={...ITEM_MAP[item.id],...item,fullTitle:item.badge&&item.badge!=='للحبة'?`${item.name} (${item.badge})`:item.name};
+    // Section -> ordered items. Without a central list, known items keep their place and new ones follow their code.
+    function ffSections(list,options){
+      const out=[],placed=new Set();
+      const add=(id,title,ids)=>{const keep=ids.filter(k=>options[k]&&!placed.has(k));keep.forEach(k=>placed.add(k));const old=out.find(c=>c.id===id);if(old)old.ids.push(...keep);else if(keep.length||MENU_CATEGORIES.some(c=>c.id===id))out.push({id,title,ids:keep});};
+      for(const c of list||[])if(c&&/^[a-z][a-z0-9_-]{0,30}$/.test(c.id)&&c.id!=='offers'&&Array.isArray(c.options)&&(MENU_CATEGORIES.some(x=>x.id===c.id)||(c.title&&ffSafeText(c.title)&&c.title.length<=80)))add(c.id,c.title,c.options);
+      if(!list)for(const c of MENU_CATEGORIES)if(c.id!=='offers')add(c.id,c.title,c.groups.flatMap(g=>g.items.map(i=>i.id)));
+      const bySku={MN:'main',BG:'burger',SM:'sambosa',ADD:'addons',DR:'drinks'};
+      for(const [k,v] of Object.entries(options)){const id=bySku[v.sku.split('-')[1]];if(!placed.has(k)&&id)add(id,undefined,[k]);}
+      return out;
+    }
+    // Rebuild the sections in place; every other part of the page keeps reading the same objects.
+    function ffStructure(menu){
+      const {options,rules,addonSkus,prices}=menu,old=Object.fromEntries(MENU_CATEGORIES.filter(c=>c.id!=='offers').flatMap(c=>c.groups.flatMap(g=>g.items)).map(i=>[i.id,i]));
+      const hadAddons=new Set(Object.keys(MEAL_ADDON_RULES)),shown=new Set(),build=id=>{
+        const v=options[id],item=old[id]||{id};shown.add(id);
+        for(const k of ['name','desc','price','unit','available','sku','badge','requiresMeal'])item[k]=v[k];
+        item.linkAddonIds=[...v.linkAddonIds];if(v.sku.startsWith('FF-SM-'))item.quick5=true;if(!item.img&&DISH_IMAGES[id])item.img=DISH_IMAGES[id];
+        ITEM_MAP[id]={...item,fullTitle:item.badge&&item.badge!=='للحبة'?`${item.name} (${item.badge})`:item.name};return item;
+      };
+      const sections=menu.categories.map(c=>{
+        const base=MENU_CATEGORIES.find(x=>x.id===c.id)||{id:c.id,title:c.title,icon:'utensils',note:''},items=c.ids.map(build);
+        base.groups=c.id==='addons'?[{subtitle:'مع الوجبات (يُلزم تحديد الوجبة)',items:items.filter(i=>i.requiresMeal)},{subtitle:'متاحة للطلب منفردة',items:items.filter(i=>!i.requiresMeal)}]:[{subtitle:'',items}];
+        return base;
+      });
+      MENU_CATEGORIES.splice(0,MENU_CATEGORIES.length,MENU_CATEGORIES.find(c=>c.id==='offers'),...sections);
+      ONION_OPTIONS.splice(0,ONION_OPTIONS.length,...menu.onionOptions);
+      for(const id of Object.keys(ADDON_SKUS))if(!addonSkus[id]){delete ADDON_SKUS[id];delete LINKABLE_ADDONS[id];}
+      for(const [id,sku] of Object.entries(addonSkus)){
+        const [,o]=ffAddonOption(options,id,sku),a=LINKABLE_ADDONS[id]||(LINKABLE_ADDONS[id]={id});
+        ADDON_SKUS[id]=sku;a.sku=sku;a.price=prices[sku];if(!a.name||o.name!==ffAddonNames[id]){a.name=o.name;a.desc=o.desc||undefined;}ffAddonNames[id]=o.name;
       }
-      for(const [id,a] of Object.entries(LINKABLE_ADDONS))a.price=prices[ADDON_SKUS[id]];
-      LINKABLE_ADDONS.cheddar_slice_double.desc=`الشريحة لقطعة لحم واحدة (${LINKABLE_ADDONS.cheddar_slice_double.price} ر.ي) — اختر شريحتين (${2*LINKABLE_ADDONS.cheddar_slice_double.price} ر.ي) للقطعتين`;
-      for(const id of ffRuleIds)MEAL_ADDON_RULES[id]=data.rules[id].map(r=>({...r}));
+      const double=LINKABLE_ADDONS.cheddar_slice_double;
+      if(double?.desc?.startsWith('الشريحة لقطعة'))double.desc=`الشريحة لقطعة لحم واحدة (${double.price} ر.ي) — اختر شريحتين (${2*double.price} ر.ي) للقطعتين`;
+      for(const id of Object.keys(MEAL_ADDON_RULES))if(!id.includes('~')&&!rules[id])delete MEAL_ADDON_RULES[id];
+      Object.assign(MEAL_ADDON_RULES,rules);
+      for(const id of [...BURGER_IDS])if(!id.includes('~'))BURGER_IDS.delete(id);
+      for(const id of shown)if(options[id].sku.startsWith('FF-BG-'))BURGER_IDS.add(id);
+      // Cart lines follow the menu: gone items leave, and an item that gains or loses add-ons changes line form.
+      let removed=false;
       for(const id of Object.keys(state.cart)){
-        if(id.includes('~'))registerLine(id);
+        if(ffIsOffer(id))continue;const b=baseId(id),n=state.cart[id];
+        if(!shown.has(b)||options[b].requiresMeal){removeLine(id);removed=true;}
+        else if(id.includes('~')){if(!registerLine(id)){removeLine(id);state.cart[b]=Math.min(999,(state.cart[b]||0)+n);}else if(BURGER_IDS.has(id)){if(!ONION_OPTIONS.includes(state.itemOnion[id]))state.itemOnion[id]=ONION_OPTIONS[0];}}
+        else if(isMeal(id)&&!hadAddons.has(id)){delete state.cart[id];for(let i=0;i<Math.min(n,99);i++)addMealLine(id);}
+      }
+      for(const [id,v] of Object.entries(ffPendingItems)){
+        const b=baseId(id);delete ffPendingItems[id];
+        if(!shown.has(b)||options[b].requiresMeal){removed=true;continue;}
+        if(id.includes('~')&&registerLine(id)){state.cart[id]=1;state.itemAddons[id]=v.addons||{};if(BURGER_IDS.has(id))state.itemOnion[id]=ONION_OPTIONS.includes(v.onion)?v.onion:ONION_OPTIONS[0];}
+        else if(isMeal(b))for(let i=0;i<Math.min(v.qty,99);i++)addMealLine(b);
+        else state.cart[b]=Math.min(999,(state.cart[b]||0)+v.qty);
+      }
+      for(const id of ffBaseIds())if(!shown.has(id))delete ITEM_MAP[id];
+      if(state.activeCategory!=='all'&&!MENU_CATEGORIES.some(c=>c.id===state.activeCategory))state.activeCategory='all';
+      return removed;
+    }
+    let ffSectionsShown='';
+    function ffApply(data,requestStart){
+      const menu=ffValidate(data);
+      const before=JSON.stringify([getCartStats().total,state.itemAddons]);
+      const removed=ffStructure(menu);
+      ffApplyOffers(data,requestStart);
+      for(const id of Object.keys(state.cart)){
         const cleaned=cleanAddons(id,state.itemAddons[id]);
         if(Object.keys(cleaned).length)state.itemAddons[id]=cleaned;else delete state.itemAddons[id];
       }
+      const sections=MENU_CATEGORIES.map(c=>c.id+c.title).join('|');if(ffSectionsShown!==sections){ffSectionsShown=sections;renderTabs();}
       saveState();renderMenu();renderOrderSummaryAndBar();
-      if(before!==JSON.stringify([getCartStats().total,state.itemAddons]))showToast('تغيرت بيانات الطلب؛ راجع الأسعار والإضافات قبل الإرسال');
+      if(removed)showToast('صنف في طلبك لم يعد متاحاً؛ راجع الطلب');
+      else if(before!==JSON.stringify([getCartStats().total,state.itemAddons]))showToast('تغيرت بيانات الطلب؛ راجع الأسعار والإضافات قبل الإرسال');
     }
     async function ffRefresh(){
       if(ffSyncPending)return false;
@@ -2540,7 +2607,7 @@
           const entries=Object.entries(state.cart);
           if(!entries.length||entries.length>100){status.textContent='حدد من 1 إلى 100 سطر صنف';return;}
           const lines=entries.map(([id,quantity])=>({id,option_id:baseId(id),sku:ITEM_MAP[id].sku,quantity,unit_price:ITEM_MAP[id].price,onion:BURGER_IDS.has(id)?getBurgerOnion(id):null,addons:getSelectedAddonsList(id).map(a=>({id:a.id,sku:a.sku,quantity:a.count,unit_price:a.price}))}));
-          if(ctx.scope==='burger'&&lines.some(l=>!/^b[1-4]$/.test(l.option_id)))throw Error('burger subset');
+          if(ctx.scope==='burger'&&lines.some(l=>!BURGER_IDS.has(l.option_id)))throw Error('burger subset');
           window.parent.postMessage({type:'ff360:selection',nonce:ctx.nonce,version:'V14',branch:ctx.branch,lines,total:getCartStats().total},parentOrigin);
           awaiting=true;status.textContent='جارٍ التحقق في النظام…';
           replyTimer=setTimeout(()=>{sending=false;completed=true;transfer.disabled=true;status.textContent='تعذر تأكيد الاستلام؛ أغلق النافذة وراجع المسودة قبل المحاولة مجدداً';},10000);
