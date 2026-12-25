@@ -23,6 +23,7 @@ jobs:
           node --test tests/menu-revision-readback.test.mjs
           python tests/local-qr-snapshot-qa.py
           python tests/dish-assets-qa.py
+          python tests/addon-destination-qa.py
   public-parity:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: fixture
