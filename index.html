@@ -184,7 +184,7 @@
 
 
   <!-- Sticky Search & Category Filter Bar -->
-  <div class="sticky top-0 z-30 bg-brand-cream/95 backdrop-blur-md border-b border-stone-200/90 shadow-sm">
+  <div id="stickyBar" class="sticky top-0 z-30 bg-brand-cream/95 backdrop-blur-md border-b border-stone-200/90 shadow-sm">
     <div class="max-w-3xl mx-auto px-4 py-3 sm:px-6 space-y-2.5">
       <!-- Search Input -->
       <div class="relative">
@@ -503,7 +503,7 @@
     <div class="bg-white w-full sm:max-w-md max-h-[85vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up">
       <div class="flex items-center justify-between px-5 py-4 bg-brand-charcoal text-white border-b-2 border-brand-red">
         <div class="min-w-0">
-          <div class="text-[11px] font-bold text-brand-peach">إضافة مع الوجبات الرئيسية</div>
+          <div class="text-[11px] font-bold text-brand-peach">إضافة مع الوجبات</div>
           <h2 id="assignAddonModalTitle" class="text-base font-extrabold truncate">اختر الوجبة المرتبطة</h2>
         </div>
         <button id="closeAssignAddonBtn" type="button" class="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition shrink-0" aria-label="إغلاق">
@@ -905,16 +905,16 @@
         note: '',
         groups: [
           {
-            subtitle: 'مع الوجبات الرئيسية (يُلزم تحديد الوجبة)',
+            subtitle: 'مع الوجبات (يُلزم تحديد الوجبة)',
             items: [
-              { id: 'a1', name: 'إكسترا تشكن', desc: 'إضافة مع الوجبة الرئيسية', price: 1000, requiresMeal: true, linkAddonIds: ['extra_chicken'] },
-              { id: 'a2', name: 'إكسترا فرايز', desc: 'إضافة مع الوجبة الرئيسية', price: 500, requiresMeal: true, linkAddonIds: ['extra_fries'] },
+              { id: 'a1', name: 'إكسترا تشكن', desc: 'كمية إضافية من الدجاج المقرمش', price: 1000, requiresMeal: true, linkAddonIds: ['extra_chicken'] },
+              { id: 'a2', name: 'إكسترا فرايز', desc: 'كمية إضافية من البطاطس المقرمشة', price: 500, requiresMeal: true, linkAddonIds: ['extra_fries'] },
               { id: 'a3', name: 'إكسترا سماش', desc: 'إضافة قطعة لحم وجبن على الوجبة', price: 500, requiresMeal: true, linkAddonIds: ['extra_smash'] },
-              { id: 'a4', name: 'إكسترا جبن', desc: 'إضافة مع الوجبة الرئيسية', price: 300, requiresMeal: true, linkAddonIds: ['extra_cheese'] },
-              { id: 'a5', name: 'إكسترا صوص خاص وجبن', desc: 'إضافة مع الوجبة الرئيسية', price: 500, requiresMeal: true, linkAddonIds: ['extra_sauce_cheese'] },
-              { id: 'a6', name: 'شريحة جبن شيدر', desc: 'إضافة مع الوجبة الرئيسية', price: 150, requiresMeal: true, linkAddonIds: ['cheddar_slice', 'cheddar_slice_double'] },
-              { id: 'a7', name: 'إكسترا كاتشب', desc: 'إضافة مع الوجبة الرئيسية', price: 100, requiresMeal: true, linkAddonIds: ['ketchup'] },
-              { id: 'a8', name: 'إكسترا شطة', desc: 'إضافة مع الوجبة الرئيسية', price: 100, requiresMeal: true, linkAddonIds: ['hot_sauce'] }
+              { id: 'a4', name: 'إكسترا جبن', desc: 'كمية إضافية من صوص الجبن', price: 300, requiresMeal: true, linkAddonIds: ['extra_cheese'] },
+              { id: 'a5', name: 'إكسترا صوص خاص وجبن', desc: 'علبة صوص خاص وعلبة صوص جبن', price: 500, requiresMeal: true, linkAddonIds: ['extra_sauce_cheese'] },
+              { id: 'a6', name: 'شريحة جبن شيدر', desc: 'شريحة جبن شيدر إضافية', price: 150, requiresMeal: true, linkAddonIds: ['cheddar_slice', 'cheddar_slice_double'] },
+              { id: 'a7', name: 'إكسترا كاتشب', desc: 'كاتشب إضافي', price: 100, requiresMeal: true, linkAddonIds: ['ketchup'] },
+              { id: 'a8', name: 'إكسترا شطة', desc: 'صوص حار إضافي', price: 100, requiresMeal: true, linkAddonIds: ['hot_sauce'] }
             ]
           },
           {
@@ -1501,8 +1501,43 @@
       if (window.lucide) window.lucide.createIcons();
     }
 
-    // Assign Add-on from "مع الوجبات الرئيسية" to an Eligible Meal in Cart
+    // Assign Add-on from "مع الوجبات" to an Eligible Meal in Cart
     let activeAssignItemId = null;
+
+    // Where an add-on can be used (KH decision 248), derived from MEAL_ADDON_RULES:
+    // the burger section, the main section, or one named item when it is the section's only match.
+    function addonDestinations(linkIds) {
+      const accepts = id => (MEAL_ADDON_RULES[id] || []).some(r => linkIds.includes(r.addonId));
+      return ['main', 'burger'].map(catId => {
+        const ids = MENU_CATEGORIES.find(c => c.id === catId).groups.flatMap(g => g.items.map(i => i.id));
+        const matches = ids.filter(accepts);
+        if (matches.length === 0) return null;
+        const names = matches.map(id => ITEM_MAP[id].name);
+        if (matches.length === 1) return { catId, itemId: matches[0], label: names[0], pick: names[0], where: names[0] };
+        if (catId === 'burger') return { catId, label: 'أصناف البرجر', pick: 'صنف برجر', where: 'أصناف البرجر' };
+        return {
+          catId,
+          label: 'الأصناف الرئيسية',
+          pick: 'صنفًا من الأصناف الرئيسية',
+          where: matches.length === ids.length ? 'الأصناف الرئيسية' : names.join('، ')
+        };
+      }).filter(Boolean).sort((a, b) => Boolean(a.itemId) - Boolean(b.itemId)); // whole sections first
+    }
+
+    function goToAddonDestination(catId, itemId) {
+      // An active search or category filter would hide the destination.
+      state.searchQuery = '';
+      searchInput.value = '';
+      clearSearchBtn.classList.add('hidden');
+      state.activeCategory = 'all';
+      renderTabs();
+      renderMenu();
+      const target = (itemId && document.querySelector(`#menuContainer [data-card-id="${itemId}"]`)) || document.getElementById(`sec-${catId}`);
+      if (!target) return;
+      const barHeight = document.getElementById('stickyBar').offsetHeight;
+      target.style.scrollMarginTop = `${barHeight + 12}px`;
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 
     function openAssignAddonModal(addonMenuItemId) {
       const addonMenuItem = ITEM_MAP[addonMenuItemId];
@@ -1530,25 +1565,24 @@
         .filter(Boolean);
 
       if (eligibleInCart.length === 0) {
-        // List example meals that accept this add-on
-        const sampleMeals = Object.keys(MEAL_ADDON_RULES)
-          .filter(mid => !mid.includes('~') && MEAL_ADDON_RULES[mid].some(r => linkIds.includes(r.addonId)))
-          .slice(0, 4)
-          .map(mid => ITEM_MAP[mid].fullTitle)
-          .join('، ');
+        const destinations = addonDestinations(linkIds);
 
         body.innerHTML = `
           <div class="text-center py-5 space-y-3">
             <div class="w-12 h-12 mx-auto rounded-full bg-red-50 text-brand-red flex items-center justify-center">
               <i data-lucide="utensils" class="w-6 h-6"></i>
             </div>
-            <div class="text-sm font-extrabold text-stone-900">يجب اختيار وجبة رئيسية أولاً</div>
+            <div class="text-sm font-extrabold text-stone-900">اختر ${destinations.map(d => d.pick).join(' أو ')} أولًا</div>
             <p class="text-xs text-stone-500 leading-relaxed">
-              إضافة <strong>${addonMenuItem.name}</strong> متاحة مع الوجبات الرئيسية فقط (مثل: ${sampleMeals}). أضف الوجبة التي ترغب بها أولاً ثم اختر إضافاتها.
+              إضافة <strong>${addonMenuItem.name}</strong> متاحة مع: ${destinations.map(d => d.where).join('، و')}.
             </p>
-            <button type="button" data-go-main="true" class="px-4 py-2 rounded-xl bg-brand-red hover:bg-brand-darkRed text-white text-xs font-extrabold transition">
-              الانتقال للأصناف الرئيسية والبرجر
-            </button>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              ${destinations.map(d => `
+                <button type="button" data-go-cat="${d.catId}" data-go-item="${d.itemId || ''}" class="px-4 py-2 rounded-xl bg-brand-red hover:bg-brand-darkRed text-white text-xs font-extrabold transition">
+                  الانتقال إلى ${d.label}
+                </button>
+              `).join('')}
+            </div>
           </div>
         `;
       } else {
@@ -2083,13 +2117,10 @@
 
     // Assign Add-on Modal Listeners
     document.getElementById('assignAddonBody').addEventListener('click', e => {
-      if (e.target.closest('[data-go-main]')) {
+      const goBtn = e.target.closest('[data-go-cat]');
+      if (goBtn) {
         closeModal('assignAddonModal');
-        state.activeCategory = 'all';
-        renderTabs();
-        renderMenu();
-        const mainSec = document.getElementById('sec-main');
-        if (mainSec) mainSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        goToAddonDestination(goBtn.dataset.goCat, goBtn.dataset.goItem);
         return;
       }
       const btn = e.target.closest('[data-assign-act]');
