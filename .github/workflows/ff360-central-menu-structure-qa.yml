@@ -1,0 +1,31 @@
+name: FF360 central menu structure QA
+on:
+  pull_request:
+    paths: ['index.html','cart-lifecycle.js','tests/central-menu-structure-qa.py','tests/fixtures/central-menu.json','supabase/ff360-menu-auto-link*.sql','scripts/ff360-menu-auto-link-qa.*','.github/workflows/ff360-central-menu-structure-qa.yml']
+permissions:
+  contents: read
+jobs:
+  structure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ephemeral-ci-only
+          POSTGRES_DB: ff360_kh_qa
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ephemeral-ci-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing public fields stay identical; schedule holds approved offers only
+        run: python3 scripts/ff360-menu-auto-link-qa.py
+      - run: python3 -m pip install playwright==1.57.0
+      - name: Sections, items, add-ons and rules follow the central menu
+        run: CHROMIUM="$(command -v google-chrome)" python3 tests/central-menu-structure-qa.py
