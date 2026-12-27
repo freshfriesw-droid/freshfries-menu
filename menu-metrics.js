@@ -14,7 +14,10 @@
     <p id="ffCounterStatus" role="status" aria-live="polite" class="mt-2 text-[10px] text-stone-600">جارٍ جلب العدادات…</p>
     </div>
   </section>`);
-  const queueKey='ff_menu_metrics_pending_v1', sessionKey='ff_menu_visit_id_v1';
+  // Only a single explicit box tag is eligible. Never store arbitrary query values.
+  const tags=new URLSearchParams(globalThis.location?.search||'').getAll('source');
+  const box=tags.length===1&&tags[0]==='box';
+  const queueKey='ff_menu_metrics_pending_v1', sessionKey='ff_menu_visit_id_v1'+(box?':box':'');
   const validId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const id=()=>globalThis.crypto?.randomUUID?.()||null;
   const valid=e=>e&&['visit','confirmed_order'].includes(e.kind)&&validId(e.id);
@@ -43,7 +46,7 @@
   function remember(e,created=Date.now()){
     if(!valid(e)||!fresh(created))return;
     const k=eventKey(e);
-    if(!queue.has(k))queue.set(k,{kind:e.kind,id:e.id,created});
+    if(!queue.has(k))queue.set(k,{kind:e.kind,id:e.id,created,...(e.box===true?{box:true}:{})});
   }
   function persist(e){
     try{
@@ -141,7 +144,7 @@
   const writeBackoff=new Map(['visit','confirmed_order'].map(kind=>[kind,{failures:0,retryAt:0}]));
   let readFailures=0,readRetryAt=0;
   const retryDelay=n=>Math.min(60000,2000*2**Math.min(n-1,5));
-  const enqueue=(kind,eventId)=>{const e={kind,id:eventId};if(!valid(e))return;pending();if(wasAccepted(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
+  const enqueue=(kind,eventId)=>{const e={kind,id:eventId,box};if(!valid(e))return;pending();if(wasAccepted(e))return;remember(e);persist(queue.get(eventKey(e)));pending();void flush();};
   let busy=false,again=false,hasSnapshot=false;
   async function drain(){
     if(document.hidden)return;
@@ -155,7 +158,7 @@
       if(!backoff||performance.now()<backoff.retryAt)continue;
       attempted++;
       try{
-        const result=await rpc('ff_menu_count_event',{p_kind:e.kind,p_event_id:e.id});
+        const result=await rpc('ff_menu_count_event',{p_kind:e.box===true?'box:'+e.kind:e.kind,p_event_id:e.id});
         acknowledge(e);
         if(result==='discard'){
           backoff.failures=Math.min(backoff.failures+1,6);
